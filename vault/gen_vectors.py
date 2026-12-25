@@ -54,7 +54,8 @@ def num_reveals(Ws, Wp):
     assert k == math.ceil((LAMBDA + 2 * LOG2Q + KAPPA) / math.log2(Ws / Wp)), 'fixed-point and float rule differ'
     return k
 
-def main(n_real=64, depth=16, seed=11, vault_addr=VAULT_ADDR, chain_id=CHAIN_ID):
+def main(n_real=64, depth=16, seed=11, vault_addr=VAULT_ADDR, chain_id=CHAIN_ID, signed_frac=0.85, out='vectors'):
+    out_name = out
     rng = random.Random(seed); N = 1 << depth
     ws = [max(1, int(rng.lognormvariate(0, 1.5) * 1e6)) for _ in range(n_real)]
     W = sum(ws); Wp = W // 3
@@ -93,7 +94,7 @@ def main(n_real=64, depth=16, seed=11, vault_addr=VAULT_ADDR, chain_id=CHAIN_ID)
                  ['PQV-CP', chain_id, '0x' + vault_addr.hex(), e, lastM, hBlock, stateRoot, omega, rAttNext, bindRoot, Wnext, Nnext]))
     order = list(range(n_real)); rng.shuffle(order); signer = [False] * n_real; acc = 0
     for i in order:
-        if acc >= 0.85 * W: break
+        if acc >= signed_frac * W: break
         signer[i] = True; acc += ws[i]
     sigs = [D.sign(keys[i][1], M, deterministic=True, _xof=shake256, _xof2=shake128) if signer[i] else None for i in range(n_real)]
     L = [0] * n_real; a = 0
@@ -121,13 +122,17 @@ def main(n_real=64, depth=16, seed=11, vault_addr=VAULT_ADDR, chain_id=CHAIN_ID)
     records = []
     for j, p in recs:
         records.append((j, p, codehash[p], ws[p], sigs[p], L[p], st.path(p), att.path(p), ct.path(j)))
-    out = encode(
+    blob = encode(
         ['(uint64,uint64,uint64,bytes32,bytes32,bytes32,uint64,uint64,bytes32,uint32[],bytes[],(uint64,uint32,bytes32,uint64,bytes,uint64,bytes32[],bytes32[],bytes32[])[],bytes32,address,uint256,uint64,uint256,bytes32[],address,uint256,bytes32,bytes32,bytes32,bytes32,uint64,uint64)'],
         [(W, Wp, N, M, rAtt, rSig, Ws, k, cCert, distinct, [pkdata[p] for p in distinct], records, omega, '0x' + recipient.hex(), amount, nonce, windex, wpath,
           '0x' + vault_addr.hex(), chain_id, hBlock, stateRoot, rAttNext, bindRoot, Wnext, Nnext)])
-    open(os.path.join(os.path.dirname(__file__), 'vectors.bin'), 'wb').write(out)
+    open(os.path.join(os.path.dirname(__file__), out_name + '.bin'), 'wb').write(blob)
     meta = dict(W=W, Wp=Wp, Ws=Ws, N=N, n_real=n_real, k=k, distinct=len(distinct), signers=sum(signer), depth=depth, cert_depth=ct_depth, wdepth=wd, windex=windex, M=M.hex())
-    json.dump(meta, open(os.path.join(os.path.dirname(__file__), 'vectors_meta.json'), 'w')); print(meta)
+    json.dump(meta, open(os.path.join(os.path.dirname(__file__), out_name + '_meta.json'), 'w')); print(meta)
 
 if __name__ == '__main__':
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 64)
+    # usage: gen_vectors.py [n_real] [signed_frac] [name]   (defaults 64, 0.85, vectors)
+    # paper vectors: "1024" (k = 193) and "1024 0.5665 vectors340" (corrupt third abstains, 85% of honest stake signs)
+    main(int(sys.argv[1]) if len(sys.argv) > 1 else 64,
+         signed_frac=float(sys.argv[2]) if len(sys.argv) > 2 else 0.85,
+         out=sys.argv[3] if len(sys.argv) > 3 else 'vectors')

@@ -1,0 +1,45 @@
+\section{Background and Related Work}\label{sec:related}
+
+\para{Quantum threats.} Shor's algorithm breaks ECDSA, EdDSA and BLS, and Grover's algorithm speeds up preimage search~\cite{aggarwal2018quantum}. Babbush et al.~\cite{babbush2026securing} estimate that Shor's algorithm for 256-bit elliptic-curve discrete logarithms can run on fewer than half a million physical qubits, and that a precomputed (``primed'') fast-clock machine could recover a key in about nine minutes after the public key appears. They distinguish \emph{on-spend} attacks, which must break a key before the transaction that exposed it settles, from \emph{at-rest} attacks on keys exposed for long periods. We adopt the corresponding distinction between slow and fast quantum attackers of~\cite{stewart2018committing} and discuss fast attackers in \cref{sec:fast}.
+
+\para{Ethereum's PQ migration.} EIP-8141~\cite{eip8141} adds a frame transaction whose validity and gas payment are defined by EVM calls, with a hash-based protocol verifier (leanSPHINCS). EIP-8164~\cite{eip8164} lets an EOA install an ML-DSA-44 key, after which its ECDSA-signed transactions are rejected. EIP-8450~\cite{eip8450} registers dormant hash-based (leanXMSS) consensus keys for validators, in preparation for a later signature switch. Jin et al.~\cite{jin2026correctable} propose a migration in which owners enroll ML-DSA keys before a deadline and can later recover frozen accounts with a one-transaction hash-based STARK proof of knowledge of their BIP-39 seed. Each of these proposals requires one or more hard forks, and hash-based multi-signatures with succinct aggregation~\cite{drake2025hashsig} target PQ consensus signatures; \cref{tab:related} gives their costs. These approaches protect accounts or consensus \emph{natively} once deployed. PQ-Vault protects escrowed assets \emph{before} they are deployed, and its watchers and relayers can adopt native PQ accounts once they exist (\cref{sec:fast}).
+
+\para{PQ verification on the current EVM.} ZKNOX provides Solidity verifiers for ML-DSA and Falcon~\cite{zknox_dilithium,zknox_falcon}; we build on its ML-DSA verifiers. Poqeth~\cite{kysil2025poqeth} implements W-OTS$^+$, XMSS, SPHINCS$^+$ and MAYO verification in the EVM, both fully on chain and in an optimistic mode based on naysayer proofs~\cite{seres2024naysayer}, in which a stored proof is accepted unless someone shows within a challenge window that it is invalid, at the price of a synchrony assumption and one honest monitor (costs in \cref{tab:related}). Our dispute protocol is a naysayer-style optimistic verifier specialized to compact certificates: the conjunctive structure of certificate verification makes every naysayer proof a single record check (\cref{sec:opf}).
+
+\para{PQ ledgers.} QRL~\cite{QRL}, Abelian~\cite{abelian_website}, PQFabric~\cite{Refblock14} and SodsBC~\cite{cryptoeprint:2020/205} secure their own ledgers. To our knowledge, which Ethereum assets an external PQ layer can protect has not been formalized before.
+
+\para{Sidechains, light clients and aggregation.} PoS sidechains were formalized in~\cite{gazi2019pos}. Light-client proofs include compact certificates and Algorand state proofs~\cite{micali2020compact,algorand_stateproofs}, Mithril~\cite{chaidos2021mithril}, and SNARK-based bridges such as zkBridge~\cite{xie2022zkbridge}, which rely on pairings~\cite{groth16} or on transparent hash-based proofs~\cite{bcs2016}. Lattice-based synchronized multi-signatures~\cite{fleischhacker2023chipmunk} and hash-based multi-signatures~\cite{drake2025hashsig} need synchronized or few-time keys, whereas compact certificates work with an unmodified standard scheme and arbitrary weights (\cref{sec:baselines}). To our knowledge, \cref{thm:qrom,thm:attack} give the first quantum analysis of compact certificates. Like optimistic rollups~\cite{kalodner2018arbitrum}, our dispute game is optimistic.
+
+\para{Leader election, BFT and the QROM.} Leader election based on verifiable random functions (VRFs)~\cite{gilad2017algorand,david2018praos} is not PQ unless the VRF is, and lattice VRFs remain costly~\cite{esgin2021lbvrf}; hash chains~\cite{QRL} and commit--reveal beacons are PQ alternatives. Grinding and long-range attacks on PoS are well known~\cite{kiayias2017ouroboros,gazi2018stakebleeding}. Tendermint~\cite{buchman2018tendermint}, a BFT protocol for partial synchrony~\cite{dwork1988consensus}, needs no cryptography beyond signatures for safety, which makes it a natural finality protocol for a PQ chain. In the QROM~\cite{boneh2011qrom}, the soundness error of Fiat--Shamir and of BCS-compiled interactive oracle proofs scales with $t^2\varepsilon$~\cite{don2019fs,chiesa2019qrom}; we instantiate this lifting for compact certificates and show that the factor $q^2$ is necessary.
+
+\para{Comparison.} \Cref{tab:related} compares PQ-Vault with these approaches: what each protects, what it needs from L1, which trust remains, and its costs and settlement time. The approaches are largely complementary. Protocol changes protect accounts natively but need forks; PQ smart accounts need no fork but pay for a PQ verification per operation; PQ-Vault needs no fork and amortizes verification, at the price of a committee assumption, a watcher, and a seven-day challenge period.
+
+\begin{table}[t]
+\centering
+\caption{PQ approaches for Ethereum. Costs as reported by the cited works or measured here (\cref{sec:eval}); ``draft'': EIP in draft status, costs may change. Setup costs other than those listed (wallet or contract deployment, client upgrades) are omitted. Times are to settlement or withdrawal; $^{\dagger}$inclusion in one block, with L1 finality about $13$ minutes later.}
+\label{tab:related}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.135\textwidth}>{\raggedright\arraybackslash}p{0.13\textwidth}>{\raggedright\arraybackslash}p{0.115\textwidth}>{\raggedright\arraybackslash}p{0.165\textwidth}>{\raggedright\arraybackslash}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.14\textwidth}@{}}
+\toprule
+Approach & Protects & L1 change & Remaining trust & Setup / recurring cost & Settlement\\
+\midrule
+PQ smart account (ZKNOX ML-DSA)~\cite{zknox_dilithium} & assets of that account & none & L1 (\cref{asm:l1}) & key upload once; $1.3$--$8.2\times10^6$ gas per operation (\cref{tab:gas}) & 1 block$^{\dagger}$\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+poqeth~\cite{kysil2025poqeth} & accounts using W-OTS$^+$, XMSS, SPHINCS$^+$ or MAYO & none & L1; naysayer mode: synchrony, one honest monitor & per signature $2.2\times10^5$--$1.2\times10^7$ gas on chain, $1.3$--$6.9\times10^5$ naysayer & 1 block$^{\dagger}$ / challenge window\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+EIP-8141 frames~\cite{eip8141} (draft) & accounts adopting a PQ verifier & hard fork & L1 & per transaction; leanSPHINCS verifier $23{,}500$ gas & 1 block$^{\dagger}$\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+EIP-8164 native keys~\cite{eip8164} (draft) & converted EOAs & hard fork & L1; migration signed with ECDSA & per transaction; ML-DSA-44 verification $50{,}000$ gas & 1 block$^{\dagger}$\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+EIP-8450 key registry~\cite{eip8450} (draft) & prepares PQ consensus keys & consensus-layer fork & BLS until the switch & $2{,}580$-byte registration per validator, $\le8$ per block & n/a\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+Jin et al.~\cite{jin2026correctable} & EOAs, incl.\ exposed ones with a BIP-39 seed & new transaction types, two forks & L1; STARK soundness and zero knowledge & enrollment $1.75\times10^5$ gas; seed proof $190$\,KB, $111$\,s to prove, $8.74\times10^6$ gas & fork dates; $29.4$ days for $4.45$M enrollments (simulated)\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+Hash-based aggregation~\cite{drake2025hashsig} & consensus signatures & consensus-layer fork & STARK soundness & aggregation prover per slot; proving cost not reported in the cited work & n/a\\
+\midrule
+\textbf{PQ-Vault} & escrowed assets & none & L1; corrupt stake ${<}1/3$; one honest watcher & deposit $3.5\times10^4$; checkpoint ${\approx}4\times10^5$ shared; exit $1.0\times10^5$ gas; no key registration & $7$ days $+$ half a checkpoint interval (\cref{sec:e2e-eval})\\
+\bottomrule
+\end{tabular}
+\end{table}

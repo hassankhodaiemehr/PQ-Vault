@@ -1,0 +1,71 @@
+\begin{figure}[t]
+\centering
+\resizebox{0.9\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize,
+  hd/.style={font=\footnotesize\bfseries},
+  box/.style={draw, rounded corners=2pt, align=left, text width=52mm, inner sep=2.5pt, minimum height=23mm, execute at begin node=\raggedright, fill=white},
+  small/.style={draw, rounded corners=2pt, align=center, text width=24mm, inner sep=2.5pt, minimum height=23mm},
+  lane/.style={draw, rounded corners=4pt, inner sep=5pt, gray},
+  badge/.style={circle, draw=white, line width=0.6pt, text=white, font=\scriptsize\bfseries, inner sep=0.6pt, minimum size=5.2mm},
+  num/.style={circle, draw, fill=white, font=\scriptsize\bfseries, inner sep=0.5pt, minimum size=3.8mm},
+  lab/.style={font=\scriptsize, fill=white, inner sep=1pt, align=center},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, blue!50!black},
+  rarr/.style={-{Stealth[length=2.2mm]}, thick, red!70!black},
+  darr/.style={-{Stealth[length=2.2mm]}, thick, dashed, gray!70!black}]
+\colorlet{cA}{blue!65!black}\colorlet{cB}{violet!75!black}\colorlet{cC}{green!45!black}\colorlet{cD}{orange!85!black}
+% ---------------- L1 lane
+\node[small, fill=red!6, draw=red!60!black, dashed] (user1) at (1.3,0) {\textbf{User EOA}\\ $(sk_M,pk_M)$, ECDSA\\[2pt] {\scriptsize\color{red!60!black}funds left here are\\ unprotectable after $\tau_Q$\\ (Prop.~\ref{prop:impossible})}};
+\node[box, fill=cA!5] (vault) at (6.05,0) {{\centering\textbf{PQ-Vault contract}\par}\vspace{1.5pt}\scriptsize
+$\triangleright$ escrow, released only by Keccak\,+\,ML-DSA (Cor.~\ref{cor:vault})\\
+$\triangleright$ time-anchored, PQ-vetoable binding (Prop.~\ref{S:prop:binding}; specified)\\
+$\triangleright$ quantum canary freezes ECDSA paths (specified)\\
+$\triangleright$ checkpoint log, $\Ratt$; withdraw through $\omega_e$: $1.0{\times}10^5$ gas};
+\node[box, fill=cD!6] (opf) at (12.0,0) {{\centering\textbf{Optimistic acceptance}\par}\vspace{1.5pt}\scriptsize
+$\triangleright$ propose\,+\,finalize: ${\approx}4{\times}10^5$ gas, chained\\
+$\triangleright$ dispute opens \emph{one} reveal: one ML-DSA check, key as calldata, $1.6$--$8.4{\times}10^6$ gas (Thm.~\ref{thm:opf})\\
+$\triangleright$ secure with one honest watcher; bonded open-all\\
+{\color{red!65!black}$\times$ Groth16 wrapper: Shor-breakable on L1 path (Prop.~\ref{prop:snark})}};
+\node[small, fill=gray!8, draw=gray!70, text width=27mm] (direct) at (17.05,0) {\textbf{Direct verification}\\ (baseline)\\[2pt] {\scriptsize $1.8{\times}10^8$--$1.1{\times}10^9$ gas, $0.8$\,MB calldata; exceeds the $2^{24}$ tx cap (EIP-7825)}};
+% ---------------- sidechain lane
+\node[small, fill=gray!8] (user2) at (1.3,-3.7) {\textbf{User PQ wallet}\\ $(sk_S,pk_S)$\\ ML-DSA\\[2pt] {\scriptsize signs transfers and withdrawal leaves}};
+\node[box, fill=cC!6] (qpos) at (6.05,-3.7) {{\centering\textbf{QPoS-S/BFT consensus}\par}\vspace{1.5pt}\scriptsize
+$\triangleright$ stake-weighted score = exponential race: stake-proportional and Sybil-invariant (Lem.~\ref{lem:race})\\
+$\triangleright$ runner-up rule of hash-chain PoS steers: gain $m\alpha/(1{+}(m{-}1)\alpha)$ (Prop.~\ref{prop:steer})\\
+$\triangleright$ fix: epoch seed from wide commit--reveal, random reveal order, fallback proposers (Cor.~\ref{cor:real})\\
+$\triangleright$ Tendermint-style rounds, ML-DSA votes (Prop.~\ref{prop:bft})};
+\node[box, fill=cB!5] (ccok) at (12.0,-3.7) {{\centering\textbf{Compact certificate}\par}\vspace{1.5pt}\scriptsize
+$\triangleright$ ML-DSA-44/65/87 or Falcon-512 attestors\\
+$\triangleright$ QROM bound $12t^2(\Wp/\Ws)^{\kr}$ (Thm.~\ref{thm:qrom}); Grover attack shows its $q^2$ factor is necessary (Thm.~\ref{thm:attack}); classical rule: ${\approx}60$ bits (Cor.~\ref{cor:loss})\\
+$\triangleright$ $\kr=\lceil(\lambda{+}2\log q{+}4)/\log\frac{\Ws}{\Wp}\rceil$\\
+$\triangleright$ $N{=}2^{16}$, ML-DSA-44: $0.81$\,MB, $256\times$ smaller than all sigs+keys, $22$\,ms};
+\node[small, fill=gray!8, text width=27mm] (roll) at (17.05,-3.7) {\textbf{Execution}\\ PQ accounts\\[2pt] {\scriptsize checkpoint $M_e$ commits to state, withdrawals root $\omega_e$, next set $\Ratt^{e+1}$}};
+\node[draw, rounded corners=2pt, fill=cD!12, align=center, font=\scriptsize, text width=27mm] (watch) at (17.05,-1.85) {\textbf{Watchers} (any party)\\ challenge within $T_{\mathsf{ch}}$};
+% badges
+\node[badge, fill=cA] at (vault.north east) {C1};
+\node[badge, fill=cD] at (opf.north east) {C4};
+\node[badge, fill=cC] at (qpos.north east) {C3};
+\node[badge, fill=cB] at (ccok.north east) {C2};
+% lanes
+\begin{scope}[on background layer]
+\node[lane, fit=(user1)(vault)(opf)(direct), label={[anchor=south west, hd]north west:Ethereum L1 (unmodified: no fork, no precompile)}] {};
+\node[lane, name=sclane, fit=(user2)(qpos)(ccok)(roll), label={[anchor=north west, hd]south west:PQ sidechain $\mathcal{S}$ (Keccak + ML-DSA only)}] {};
+\end{scope}
+% arrows
+\draw[rarr] (user1) -- node[num, above=3pt]{1} (vault);
+\draw[darr] ([xshift=-12mm]vault.south) -- node[num, left=2pt]{2} ([xshift=-12mm]qpos.north);
+\draw[arr] (user2) -- node[num, above=3pt]{3} (qpos);
+\draw[arr] (qpos) -- node[num, above=3pt]{4} (ccok);
+\draw[arr] (roll) -- node[lab, above=2pt]{$\omega_e$} (ccok);
+\draw[arr] (ccok.north) -- node[num, left=2pt]{5} (opf.south);
+\draw[arr] (opf) -- node[num, above=3pt]{6} (vault);
+\draw[arr, cD] (watch.west) -| ([xshift=14mm]opf.south);
+\draw[darr] (direct) -- node[lab, above=2pt]{vs.} (opf);
+% legend / composition strip
+\node[draw, rounded corners=2pt, fill=gray!4, align=left, font=\scriptsize, text width=188mm, inner sep=3pt, anchor=north west] (leg) at ([yshift=-6mm,xshift=1.5mm]sclane.south west) {%
+\textbf{Steps} \textcircled{1}--\textcircled{6} follow \cref{sec:flow}. \textbf{Arrows:} {\color{blue!50!black}solid blue}: PQ-authenticated \enspace {\color{red!70!black}red}: ECDSA, pre-$\tau_Q$ or vetoable \enspace {\color{gray!70!black}dashed}: observation or comparison. \enspace
+\textbf{Composition:} C1, C2 and C4 combine in Thm.~\ref{thm:e2e} (end-to-end custody), and C3 keeps leader election fair and live: after $\tau_Q$, escrowed funds move only by Keccak and ML-DSA checks plus one honest watcher.};
+\end{tikzpicture}}
+\caption{PQ-Vault architecture (QPoS-S: quantum-safe proof of stake). Badges C1--C4: contributions listed in \cref{sec:intro}; gas measured with Foundry (\cref{sec:eval}); grey: baseline avoided by C4. ``Specified'': analyzed but not implemented in the prototype.}
+\label{fig:arch}
+\end{figure}

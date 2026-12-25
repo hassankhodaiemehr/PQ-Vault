@@ -1,0 +1,75 @@
+\section{System and Threat Model}\label{sec:model}
+
+\subsection{Entities, Permissions and Trust}\label{sec:entities}
+PQ-Vault involves seven kinds of entities, listed in \cref{tab:entities}. Users hold an L1 address $\mathit{Addr}_M$ with ECDSA keys $(sk_M,pk_M)$ and a PQ identity with ML-DSA keys $(sk_S,pk_S)$. Validators run the PQ sidechain $\mathcal S$ and form, for each epoch $e$, the committee that finalizes blocks and the attestor set that certifies the epoch's checkpoint. Relayers, watchers and aggregators are roles that need no registration: anyone may take them, and one party may hold several. The vault $\Vault$ is a contract on unmodified Ethereum. Besides Ethereum itself (\cref{asm:l1}), only two kinds of entities are trusted for safety, and only collectively: the validators of each epoch (corrupt stake below one third) and the watchers (at least one honest and online).
+
+\begin{table}[t]
+\centering
+\caption{Entities of PQ-Vault: functions, permissions, keys and trust. ``Safety'' trust is needed for custody (G1), ``liveness'' trust only for progress.}
+\label{tab:entities}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.11\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}@{}}
+\toprule
+Entity & Functions and permissions & Keys & Trust assumption\\
+\midrule
+User & deposits into $\Vault$; signs sidechain transfers and withdrawals with $sk_S$; calls $\mathsf{withdraw}$; may bind $\mathit{Addr}_M$ to $pk_S$ & ECDSA (L1 address), ML-DSA (sidechain) & none; protects its own $sk_S$\\
+Validator & registers stake and an ML-DSA key; proposes and votes on sidechain blocks; signs the checkpoint message $M_e$ under the honest-signing rule; reveals its epoch secret & ML-DSA & safety: corrupt stake ${<}1/3$ of every committee and attestor set; liveness: honest and online stake above $2/3$\\
+Aggregator (anyone) & collects signatures on $M_e$ and builds the compact certificate & none & none (output is verified)\\
+Relayer (anyone) & proposes checkpoints to $\Vault$ with bond $b_R$; answers challenges; posts records & L1 account & liveness only: some honest relayer exists\\
+Watcher (anyone) & checks every pending proposal; challenges records (bond $b_C$) or requests open-all (bond $b_O$); triggers timeouts & L1 account & safety: at least one honest watcher online, able to lock $b_O+b_C$ per pending proposal (\cref{asm:watcher})\\
+Vault $\Vault$ & escrows assets; checks proposals, disputes and withdrawal proofs; evaluates only Keccak and ML-DSA on the release path & none (contract) & executes as specified (\cref{asm:l1})\\
+Ethereum L1 & executes $\Vault$; includes transactions & BLS (consensus) & \cref{asm:l1}: integrity and bounded inclusion\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Adversary}
+The adversary $\mathcal{A}$ is a quantum polynomial-time (QPT) algorithm with the following powers. (i)~It recovers the secret key of any ECDSA or BLS public key it sees after Q-day $\tau_Q$. (ii)~It makes $q$ quantum queries to the random oracle $\RO$ ($q\le 2^{64}$ in concrete estimates). (iii)~It corrupts validators holding at most a fraction $f<1/3$ of every epoch's stake, \emph{mildly adaptively}: a corruption requested in epoch $x$ takes effect from epoch $x+3$, the validator staying honest and keeping its secrets until then. It may also suppress (by denial of service) at most $B$ honest proposers per slot, chosen after seeing the schedule. Offline honest validators count as corrupt in the leader-election analysis, whose bounds need corrupt plus offline stake below one third. Past-epoch validators may be corrupted after unbonding. Unbonding releases stake only $T_{\mathsf{fin}}$ after $\Vault$ finalized a checkpoint whose next attestor set excludes the validator (\cref{sec:opf}), so no retired key is in an attestor set the vault still accepts, even if checkpointing stalls. (iv)~It schedules sidechain messages, within the bound $\Delta_{\mathcal S}$ after an unknown global stabilization time (GST) for liveness, and arbitrarily for safety (partial synchrony~\cite{dwork1988consensus}). (v)~It submits arbitrary L1 transactions and orders the mempool, subject to \cref{asm:l1}.
+
+\subsection{Assumptions}
+
+\begin{assumption}[L1 integrity]\label{asm:l1}
+L1 executes contract code as specified, and any transaction submitted by an honest party is included within $\Delta_{\mathsf{inc}}$.
+\end{assumption}
+
+\begin{assumption}[PQ primitives]\label{asm:pq}
+ML-DSA (hedged or deterministic) is EUF-CMA secure against QPT adversaries, and $\Hash$ behaves as a quantum random oracle.
+\end{assumption}
+
+\begin{assumption}[Slow key recovery]\label{asm:slow}
+Recovering an ECDSA secret key from a public key takes longer than $\Delta_{\mathsf{inc}}$ (no \emph{fast} quantum attacker~\cite{stewart2018committing}).
+\end{assumption}
+
+\noindent \Cref{asm:slow} is needed only for transactions that \emph{expose} an ECDSA key: deposits, initial bindings, and transactions of relayers and watchers that use EOAs. Relayers and watchers that use PQ smart accounts do not need it. \Cref{sec:fast} relates it to the estimates of~\cite{babbush2026securing} and to measured inclusion delays.
+
+\begin{assumption}[One honest watcher]\label{asm:watcher}
+At least one honest watcher is online whenever a proposal is pending. Within $\Delta_{\mathsf{chk}}$ of a proposal's inclusion, or of the completion of an open-all posting, it obtains the certificate records or determines that they are unavailable, and evaluates $\mathsf{Local}$ on all of them (\cref{sec:opf}). It can lock, per pending proposal, one open-all bond $b_O$ and one challenge bond $b_C$, and submits $\mathsf{timeout}$ and $\mathsf{timeoutAll}$ once eligible.
+\end{assumption}
+
+\subsection{Security Goals and Non-Goals}\label{sec:goals}
+\para{G1 (custody safety).} The vault releases an asset only to a recipient authorized by its legitimate PQ owner, as recorded by the honest sidechain.
+\para{G2 (certificate soundness).} No accepted checkpoint certificate for $(\Ratt,M,\Wp)$ exists unless attestors of total weight greater than $\Wp-w(\text{corrupt})$ honestly signed $M$.
+\para{G3 (fair, steering-resistant leader election).} The adversary's leadership share and its probability of capturing a target slot are bounded explicitly in its stake fraction and $B$.
+\para{G4 (liveness).} After GST, an honest withdrawal is paid within bounded time, except with the small probability of \cref{cor:real}.
+
+\para{Privacy is not a goal.}\label{sec:privacy} PQ-Vault provides PQ \emph{authentication} of custody: integrity of balances and authorization of every transfer and withdrawal. It does not provide transaction confidentiality, anonymity or unlinkability, which are outside its scope. Concretely, on L1 everyone sees each deposit (depositor address, amount, PQ identity $\beta=\Hash(pk_S)$), each binding $\mathit{Addr}_M\mapsto\Hash(pk_S)$, each checkpoint header (roots and the next stake total, but no transactions), and each withdrawal (recipient and amount). Sidechain validators, and anyone who reads the sidechain, see every sidechain transaction in the clear: sender and recipient PQ identities, amounts, nonces, and the withdrawal recipients on L1. Deposits thus link an L1 address to a PQ identity, and withdrawals link it to L1 recipients. The roles of aggregators, relayers and watchers require only checkpoint data: the header, the signatures on $M_e$ and the records, which reveal which validators signed but nothing about users. Like anyone, they can also read the public L1 and sidechain data above. Privacy against quantum adversaries would need PQ confidential transactions on the sidechain, which can be layered on top of PQ-Vault's custody guarantees; we leave it to future work.
+
+\subsection{Why External PQ Layers Cannot Protect EOAs}
+
+\begin{proposition}[Custody impossibility]\label{prop:impossible}
+Let $\Pi$ be any protocol that does not modify L1 validity rules. Suppose that at some time $t\ge\tau_Q$ an asset $a$ is still spendable under the L1 predicate $\mathsf{ECDSA.Vf}(pk_M,\cdot)=1$ with $pk_M$ public. Then a QPT adversary can produce an L1-valid transaction spending $a$ that L1 cannot distinguish from one signed by the owner. Nothing produced by $\Pi$ can make this transaction invalid.
+\end{proposition}
+\begin{proof}
+$\mathcal{A}$ runs Shor's algorithm on $pk_M$ to obtain $sk_M$ and signs a transaction that transfers $a$. L1 validity depends only on the predicate and on the account state, and $sk_M$ produces exactly the signatures the owner would produce. Since $\Pi$ does not change L1 validity rules, no message, proof, or state of $\Pi$ can invalidate the transaction. Whether the adversary or the owner moves $a$ first is then decided by transaction ordering alone, which the protocol does not control.
+\end{proof}
+
+\begin{corollary}\label{cor:vault}
+Consider, on unmodified L1, an asset that must remain \emph{live}, i.e., movable by its owner, and \emph{safe} against $\mathcal{A}$ after $\tau_Q$. Every predicate that can release it after $\tau_Q$ must then rest on PQ assumptions and on \cref{asm:l1} alone. In particular, no ECDSA key whose public key is exposed may authorize its release, or change or redirect such a predicate without a PQ-authorized veto. On an account-based L1 this requires holding the asset under a contract predicate $\Phi$.
+\end{corollary}
+\begin{proof}
+An ECDSA key that can release the asset, directly or by changing the predicate without a veto, falls under \cref{prop:impossible} once its public key is exposed. An EOA is controlled by its ECDSA key, so only contract code can implement a different predicate.
+\end{proof}
+
+\noindent \Cref{prop:impossible} rules out designs in which validators ``check a PQ proof before including'' an L1 transaction, as the sidechain design of~\cite{myeprint} implicitly assumed. \Cref{cor:vault} does not cover addresses whose public key was never exposed (their first spend exposes it, \cref{asm:slow}), nor assets made permanently unspendable, which are safe but not live. PQ-Vault instantiates \cref{cor:vault}, as does a contract account verifying an ML-DSA or Falcon signature per operation~\cite{zknox_dilithium,zknox_falcon}, at $1.3$--$8.2\times10^{6}$ gas per operation (\cref{sec:breakeven}). An EOA delegating to such code (EIP-7702~\cite{eip7702}) stays ECDSA-controlled; one converted by EIP-8164~\cite{eip8164} does not, but needs a hard fork.

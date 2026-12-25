@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
 // PQ-Vault: escrow contract whose release path depends only on Keccak and ML-DSA (FIPS 204).
-// Research prototype accompanying the TDSC submission. NOT AUDITED.
+// Research prototype (v4: open-all bond, lazy key supply, chained proposals). NOT AUDITED.
 pragma solidity ^0.8.25;
 
 interface IMLDSA {
     function verify(bytes memory pk, bytes memory m, bytes memory signature, bytes memory ctx) external view returns (bool);
+    /// lazy key supply: the expanded key is given as a blob (adapters/ZKNOX_dilithium_blob_*.sol)
+    function verifyBlob(bytes calldata blob, bytes32 m, bytes calldata signature) external view returns (bool);
 }
 
 contract PQVault {
     struct Record {
         uint64 j;           // coin index
         uint32 pos;         // attestor position
-        bytes32 pkHash;     // EXTCODEHASH of the SSTORE2 pointer holding the expanded ML-DSA key
+        bytes32 pkHash;     // keccak256(0x00 || expanded ML-DSA key) = EXTCODEHASH of its SSTORE2 pointer, if registered
         uint64 w;           // attestor weight
         bytes sig;          // ML-DSA-44 signature on M
         uint64 L;           // interval start
@@ -26,20 +28,22 @@ contract PQVault {
     }
 
     struct Proposal {
-        bytes32 M; bytes32 omega; bytes32 rAttNext; bytes32 rAtt; bytes32 rSig; bytes32 cCert;
+        bytes32 M; bytes32 prevM; bytes32 omega; bytes32 rAttNext; bytes32 rAtt; bytes32 rSig; bytes32 cCert;
         uint64 e; uint64 Ws; uint64 k; uint64 proposedAt;
         uint64 openDeadline; uint64 postedAt; uint32 nPosted; uint32 open; uint8 cDepth; uint8 status; bool allPending; bool allUsed;
         address relayer; uint64 W; uint8 depth;           // W, Wp, N, depth, rAtt: snapshot of the attestor set at propose time
-        address allChallenger; uint64 Wp;
+        address allChallenger; uint64 Wp; bool allSettled;
         uint64 N; uint64 Wnext; uint64 Nnext;
     } // status: 1 pending, 2 finalized, 3 rejected, 4 stale (bond refunded)
 
     struct Challenge { address challenger; uint64 deadline; uint8 state; } // 1 open, 2 answered, 3 paid on reject, 4 bond refunded
 
     IMLDSA public immutable mldsa;
+    uint256 public immutable verifyGas;  // gas forwarded to verifyBlob; a lazy response must carry at least this much
     uint256 public constant TARGET_FP = uint256(260) << 64; // lambda + 2 log2 q + kappa_Q (128 + 128 + 4), 64.64 fixed point
     uint64 public constant KMAX = 4096;
     uint256 public constant BOND_R = 1 ether; uint256 public constant BOND_C = 0.1 ether;
+    uint256 public constant BOND_O = 1 ether;  // open-all bond: pays the relayer's posting cost unless the proposal is rejected
     uint64 public constant T_CH = 7 days; uint64 public constant D_RESP = 1 days;
     uint64 public constant D_OPEN = 1 days; uint64 public constant D_POST = 2 days;
     uint256 public constant WDEPTH = 20; uint256 public constant SIGLEN = 2420;
@@ -60,9 +64,9 @@ contract PQVault {
     event Proposed(uint256 indexed id, uint256 indexed e, bytes32 M);
     event Rejected(uint256 indexed id, address to);
 
-    constructor(IMLDSA _mldsa, bytes32 _rAtt, uint64 _W, uint64 _N) {
+    constructor(IMLDSA _mldsa, bytes32 _rAtt, uint64 _W, uint64 _N, uint256 _verifyGas) {
         require(_W >= 3 && _N >= 1 && _N <= (uint64(1) << 32), "set");
-        mldsa = _mldsa; rAtt = _rAtt;
+        mldsa = _mldsa; rAtt = _rAtt; verifyGas = _verifyGas;
         _setSet(_W, _N);
     }
 
@@ -110,21 +114,40 @@ contract PQVault {
 
     // ---------------- checkpoints ----------------
     /// M is recomputed on chain from the header; k must equal the QROM rule ceil(260 / log2(Ws/Wp)) exactly.
+    /// Builds on the latest finalized checkpoint.
     function propose(Header calldata h, bytes32 rSig, uint64 Ws, uint64 k, bytes32 cCert) external payable returns (uint256 id) {
-        require(msg.value == BOND_R, "bond");
         require(h.e == lastFinal + 1, "epoch");
+        id = _propose(h, rSig, Ws, k, cCert, lastM, rAtt, W, N);
+    }
+
+    /// Chained proposal: builds on a pending proposal `parent` for epoch h.e - 1, so checkpoints can be proposed
+    /// every interval instead of every T_CH. M chains to parent's M, and the attestor set is the one parent's header
+    /// names. It can be finalized only after parent (finalize checks prevM == lastM); if parent loses, it goes stale.
+    function proposeAfter(uint256 parent, Header calldata h, bytes32 rSig, uint64 Ws, uint64 k, bytes32 cCert)
+        external payable returns (uint256 id)
+    {
+        Proposal storage p = props[parent];
+        require(p.status == 1 && h.e == uint256(p.e) + 1, "parent");
+        id = _propose(h, rSig, Ws, k, cCert, p.M, p.rAttNext, p.Wnext, p.Nnext);
+    }
+
+    function _propose(Header calldata h, bytes32 rSig, uint64 Ws, uint64 k, bytes32 cCert,
+        bytes32 prevM, bytes32 rAtt_, uint64 W_, uint64 N_) internal returns (uint256 id)
+    {
+        require(msg.value == BOND_R, "bond");
         require(h.Wnext >= 3 && h.Nnext >= 1 && h.Nnext <= (uint64(1) << 32), "next set");
-        uint64 Wp_ = Wp;
-        require(Ws <= W && uint256(Ws) * 10 >= uint256(Wp_) * 11, "Ws range");
+        uint64 Wp_ = W_ / 3;
+        require(Ws <= W_ && uint256(Ws) * 10 >= uint256(Wp_) * 11, "Ws range");
         uint256 l = log2fp((uint256(Ws) << 64) / Wp_);
         require(k > 0 && k <= KMAX && uint256(k) * l >= TARGET_FP && uint256(k - 1) * l < TARGET_FP, "k");
         uint8 cd = 0; while ((uint256(1) << cd) < k) cd++;
+        uint8 dd = 0; while ((uint256(1) << dd) < N_) dd++;
         id = ++nProps;
         Proposal storage c = props[id];
-        c.M = checkpointMsg(h, lastM);
-        c.omega = h.omega; c.rAttNext = h.rAttNext; c.rAtt = rAtt; c.rSig = rSig; c.cCert = cCert;
+        c.M = checkpointMsg(h, prevM); c.prevM = prevM;
+        c.omega = h.omega; c.rAttNext = h.rAttNext; c.rAtt = rAtt_; c.rSig = rSig; c.cCert = cCert;
         c.e = uint64(h.e); c.Ws = Ws; c.k = k; c.proposedAt = uint64(block.timestamp); c.cDepth = cd; c.status = 1;
-        c.relayer = msg.sender; c.W = W; c.depth = depth; c.Wp = Wp_; c.N = N; c.Wnext = h.Wnext; c.Nnext = h.Nnext;
+        c.relayer = msg.sender; c.W = W_; c.depth = dd; c.Wp = Wp_; c.N = N_; c.Wnext = h.Wnext; c.Nnext = h.Nnext;
         emit Proposed(id, h.e, c.M);
     }
 
@@ -136,9 +159,11 @@ contract PQVault {
         c.open++;
     }
 
-    /// Open-all: demand that every committed record be posted (as calldata) within D_OPEN. No bond; once per proposal.
-    function challengeAll(uint256 id) external {
+    /// Open-all: demand that every committed record be posted (as calldata) within D_OPEN. Bond BOND_O; once per proposal.
+    /// The bond goes to the relayer if the proposal is finalized, and back to the caller if it is rejected (any path).
+    function challengeAll(uint256 id) external payable {
         Proposal storage c = props[id];
+        require(msg.value == BOND_O, "bond");
         require(c.status == 1 && block.timestamp < challengeDeadline(id) && !c.allUsed, "closed");
         c.allUsed = true; c.allPending = true; c.openDeadline = uint64(block.timestamp) + D_OPEN; c.allChallenger = msg.sender;
     }
@@ -163,7 +188,8 @@ contract PQVault {
     function timeoutAll(uint256 id) external {
         Proposal storage c = props[id];
         require(c.status == 1 && c.allPending && block.timestamp > c.openDeadline, "no timeout");
-        _reject(id, c.allChallenger, BOND_R);
+        c.allSettled = true;
+        _reject(id, c.allChallenger, BOND_R + BOND_O);
     }
 
     /// Answer a coin challenge with the committed record; one ML-DSA verification on chain. Callable by anyone.
@@ -183,6 +209,32 @@ contract PQVault {
         }
         ch.state = 2; c.open--;
         owed[c.relayer] += BOND_C; // frivolous challenge: bond goes to the relayer
+    }
+
+    /// Lazy key supply: same as respond, but the expanded key is given as calldata and checked against pkHash.
+    /// No key registration is needed. A committed key that does not parse, or a signature that fails, rejects.
+    function respondLazy(uint256 id, Record calldata r, bytes calldata pkBlob) external {
+        Proposal storage c = props[id];
+        Challenge storage ch = chals[id][r.j];
+        require(c.status == 1 && ch.state == 1 && block.timestamp <= ch.deadline, "no challenge");
+        require(_committed(c, r), "not committed");
+        if (!_localCore(c, r, true)) { ch.state = 3; _reject(id, ch.challenger, BOND_R + BOND_C); return; }
+        require(keccak256(abi.encodePacked(bytes1(0x00), pkBlob)) == r.pkHash, "pk");
+        // the caller cannot starve the verifier: an out-of-gas inside verifyBlob would otherwise look like a failure
+        require(gasleft() > verifyGas + verifyGas / 63 + 50_000, "gas");
+        bool ok;
+        try mldsa.verifyBlob{gas: verifyGas}(pkBlob, c.M, r.sig) returns (bool v) { ok = v; } catch { ok = false; }
+        if (!ok) { ch.state = 3; _reject(id, ch.challenger, BOND_R + BOND_C); return; }
+        ch.state = 2; c.open--;
+        owed[c.relayer] += BOND_C;
+    }
+
+    /// Open-all bond refund after a rejection by any path other than timeoutAll (which already paid it).
+    function refundAll(uint256 id) external {
+        Proposal storage c = props[id];
+        require(c.status == 3 && c.allUsed && !c.allSettled, "no refund");
+        c.allSettled = true;
+        owed[c.allChallenger] += BOND_O;
     }
 
     /// Anyone may reject a checkpoint whose challenge was not answered in time.
@@ -205,11 +257,13 @@ contract PQVault {
         Proposal storage c = props[id];
         require(c.status == 1 && block.timestamp >= challengeDeadline(id), "window");
         require(c.open == 0 && !c.allPending, "open");
-        if (c.e == lastFinal + 1) {
+        require(c.e <= lastFinal + 1, "parent pending");
+        if (c.e == lastFinal + 1 && c.prevM == lastM) {
             c.status = 2; lastFinal = c.e; lastM = c.M; rAtt = c.rAttNext;
             _setSet(c.Wnext, c.Nnext);
-        } else c.status = 4; // another proposal for this epoch was finalized first
+        } else c.status = 4; // another proposal for this epoch, or for its parent epoch, was finalized first
         owed[c.relayer] += BOND_R;
+        if (c.allUsed) { c.allSettled = true; owed[c.relayer] += BOND_O; } // posting cost of an open-all that found nothing
     }
 
     /// Direct (non-optimistic) verification of a full certificate, for comparison.

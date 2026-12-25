@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use this artifact, please cite the paper."
 title: "PQ-Vault: artifact"
 license: MIT
-version: "1.0.0"
-date-released: "2026-10-20"
+version: "2.0.0"
+date-released: "2026-12-25"
 authors:
   - family-names: Khodaiemehr
     given-names: Hassan
@@ -21,11 +21,10 @@ preferred-citation:
       given-names: Khadijeh
     - family-names: Feng
       given-names: Chen
-  journal: "IEEE Transactions on Dependable and Secure Computing"
-  status: submitted
+  journal: "arXiv preprint"
   identifiers:
     - type: other
       value: "arXiv:2610.29230"
-      description: "arXiv preprint"
   url: "https://arxiv.org/abs/2610.29230"
+  notes: "Revised version submitted to ACM Transactions on Privacy and Security"
   year: 2026

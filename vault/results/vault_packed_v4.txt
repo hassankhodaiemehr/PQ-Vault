@@ -1,0 +1,142 @@
+Ran 27 tests for test/PQVault_packed.t.sol:PQVaultTest
+[PASS] testChainedProposals() (gas: 1164518)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+  GAS proposeAfter (chained) exec/calldataBytes/txTotal: 288880 420 314428
+
+[PASS] testChainedStaleAfterParentRejected() (gas: 1108741)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testCheckpointSequence() (gas: 3952390)
+Logs:
+  SEQ checkpoints / total tx gas (propose+finalize+claim): 10 3965326
+
+[PASS] testCommittedBadRecordRejects() (gas: 692901)
+[PASS] testDirectVerification() (gas: 350504866)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+  GAS verifyDirect (all coins) exec/calldataBytes/txTotal: 166626651 809220 178556463
+  distinct reveals / coins: 130 193
+
+[PASS] testDisputeForgedRecordRejected() (gas: 754312)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testDisputeHonestRelayer() (gas: 2640528)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+  GAS challenge exec/calldataBytes/txTotal: 32634 68 53978
+  GAS respond (one ML-DSA verify) exec/calldataBytes/txTotal: 1250523 4228 1333339
+
+[PASS] testExactK() (gas: 378074)
+[PASS] testFinalizeBlockedWhileOpen() (gas: 2010608)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testHappyPathAndWithdraw() (gas: 782721)
+Logs:
+  GAS deposit exec/calldataBytes/txTotal: 14270 36 35474
+  GAS propose exec/calldataBytes/txTotal: 298835 388 324255
+  GAS finalize exec/calldataBytes/txTotal: 67620 36 88824
+  GAS claim exec/calldataBytes/txTotal: 8365 4 29429
+  GAS withdraw exec/calldataBytes/txTotal: 70219 868 102575
+
+[PASS] testKeyRegistrationCost() (gas: 248255166)
+Logs:
+  GAS register expanded ML-DSA-44 key (SSTORE2) exec/bytes: 6450387 22400
+
+[PASS] testLateChallengeTimeout() (gas: 484490)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testLazyLowGasReverts() (gas: 2304971)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testLazyOmegaSubstitutionRejected() (gas: 2218771)
+[PASS] testLazyRespond() (gas: 8035816)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+  GAS respondLazy (key as calldata, one ML-DSA verify) exec/calldataBytes/txTotal: 1276336 26660 1634028
+  LAZY expanded key bytes: 22400
+
+[PASS] testLazyWrongKeyReverts() (gas: 5297976)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testLog2() (gas: 16279)
+Logs:
+  log2(3) * 1e6 and gas: 1584962 12814
+
+[PASS] testOmegaSubstitutionRejected() (gas: 700821)
+[PASS] testOpenAll() (gas: 322793648)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+  GAS challengeAll exec/calldataBytes/txTotal: 9838 36 31042
+  GAS postRecords batch 0 (31 records) exec/calldataBytes/txTotal: 338797 129060 4774590
+  GAS postRecords batch 1 (31 records) exec/calldataBytes/txTotal: 317362 129060 4774590
+  GAS postRecords batch 2 (31 records) exec/calldataBytes/txTotal: 317377 129060 4774860
+  GAS postRecords batch 3 (31 records) exec/calldataBytes/txTotal: 317812 129060 4776330
+  GAS postRecords batch 4 (31 records) exec/calldataBytes/txTotal: 317437 129060 4774560
+  GAS postRecords batch 5 (31 records) exec/calldataBytes/txTotal: 317782 129060 4775730
+  GAS postRecords batch 6 (7 records) exec/calldataBytes/txTotal: 65699 29220 1094940
+  OPENALL k / txs (<=128KB each) / total calldata bytes: 193 7 803580
+  OPENALL total exec gas / total tx gas (EIP-7623): 1992266 29745600
+
+[PASS] testOpenAllRefundOnReject() (gas: 500807)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testOpenAllTimeout() (gas: 3536801)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testPipelineNoDisputes() (gas: 4025807)
+Logs:
+  PIPE epoch / proposed at (h) / finalized at (h): 1 0 168
+  PIPE epoch / proposed at (h) / finalized at (h): 2 24 192
+  PIPE epoch / proposed at (h) / finalized at (h): 3 48 216
+  PIPE epoch / proposed at (h) / finalized at (h): 4 72 240
+  PIPE epoch / proposed at (h) / finalized at (h): 5 96 264
+  PIPE epoch / proposed at (h) / finalized at (h): 6 120 288
+  PIPE epoch / proposed at (h) / finalized at (h): 7 144 312
+  PIPE epoch / proposed at (h) / finalized at (h): 8 168 336
+  PIPE epoch / proposed at (h) / finalized at (h): 9 192 360
+  PIPE epoch / proposed at (h) / finalized at (h): 10 216 384
+  PIPE no open-all: checkpoints / relayer tx gas / last finalized at (h): 10 3495998 384
+
+[PASS] testPipelineOpenAllEvery() (gas: 2619588799)
+Logs:
+  PIPE epoch / proposed at (h) / finalized at (h): 1 0 168
+  PIPE epoch / proposed at (h) / finalized at (h): 2 24 192
+  PIPE epoch / proposed at (h) / finalized at (h): 3 48 216
+  PIPE epoch / proposed at (h) / finalized at (h): 4 72 240
+  PIPE epoch / proposed at (h) / finalized at (h): 5 96 264
+  PIPE epoch / proposed at (h) / finalized at (h): 6 120 288
+  PIPE epoch / proposed at (h) / finalized at (h): 7 144 312
+  PIPE epoch / proposed at (h) / finalized at (h): 8 168 336
+  PIPE epoch / proposed at (h) / finalized at (h): 9 192 360
+  PIPE epoch / proposed at (h) / finalized at (h): 10 216 384
+  PIPE open-all on every checkpoint: checkpoints / relayer tx gas / last finalized at (h): 10 300958372 384
+  PIPE open-all watcher request gas (total): 234990
+
+[PASS] testReproposeAfterReject() (gas: 1074517)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testTamperedSigPathReverts() (gas: 803772)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testThirdPartyWrongPkAddrReverts() (gas: 2049508)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+[PASS] testWithdrawOnlyOnce() (gas: 621431)
+Logs:
+  GAS propose exec/calldataBytes/txTotal: 303334 388 328754
+
+Suite result: ok. 27 passed; 0 failed; 0 skipped; finished in 5.83s (6.75s CPU time)
+
+Ran 2 test suites in 5.84s (7.07s CPU time): 28 tests passed, 0 failed, 0 skipped (28 total tests)

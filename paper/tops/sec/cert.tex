@@ -1,0 +1,110 @@
+\section{Compact Certificates Against Quantum Provers}\label{sec:cert}
+
+\subsection{Security Game}
+\begin{definition}[$\mathsf{CERT\text{-}FORGE}$]\label{def:game}
+The challenger generates ML-DSA key pairs for honest attestors on request, at most $K$ in total. The adversary $\mathcal A$ fixes an attestor list $((pk_i,w_i))_{i<N}$ with integer weights, adaptively and possibly after signing queries. Each position carries either the key of one honest attestor (at most one position per honest key) or a key \emph{registered} by $\mathcal A$; registered positions are corrupt. The challenger commits to the list with root $\Ratt$, and $W=\sum_iw_i$. $\mathcal A$ may corrupt honest attestors and then receives their secret keys; $C$ is the set of positions that are registered or corrupted when $\mathcal A$ halts. At any time, $\mathcal A$ may ask an uncorrupted honest attestor $i$ to sign a message of its choice; $Q_i$ is the set of messages $i$ signed. This models honest validators signing the checkpoints they consider final, whenever they do so. $\mathcal A$ makes $q$ quantum queries to $\RO$ and outputs $(M^\ast,\cert^\ast)$. It wins if $\mathsf{Vf}(\Ratt,M^\ast,\Wp,\cert^\ast)=1$ and
+\[w\big(C\cup S_{M^\ast}\big)\le \Wp,\qquad S_{M^\ast}=\{i\notin C: M^\ast\in Q_i\}.\]
+\end{definition}
+
+Winning means that the certificate claims more support than exists; the corrupt/honest split exists only in the analysis. If $w(C)\le\Wp$, an accepted certificate that does not win implies that at least one honest attestor signed $M^\ast$. $\Wp=\lfloor W/3\rfloor$ meets this for every $f<1/3$.
+
+\subsection{QROM Soundness}
+For a claimed signed weight $\Ws>\Wp$ and $\kr$ reveals, define the per-commitment soundness error
+\begin{equation}\label{eq:eps}
+\varepsilon(\Ws)=\Big(\frac{\Wp}{\Ws}+\frac{\Ws}{2^{128}}\Big)^{\kr(\Ws)}.
+\end{equation}
+The additive term accounts for the 128-bit modular reduction in \cref{eq:coin}: for any set $B\subseteq[\Ws]$, at most $|B|\lceil2^{128}/\Ws\rceil$ of the $2^{128}$ values reduce into $B$. The verifier takes $W$ and $N$ from its own state and accepts only $(1+\delta)\Wp\le\Ws\le W$ (\cref{alg:cert}), which bounds $\kr$ and makes the additive term negligible; the game fixes $W\le W_{\max}=2^{64}-1$ (stakes are 64-bit integers) and $\Wp$. Let $\varepsilon^\ast=\max\varepsilon(\Ws)$ over this range.
+
+\begin{theorem}[QROM soundness of compact certificates]\label{thm:qrom}
+Let $d=\lceil\log_2N\rceil$, let $q_V=\kr(2d+3)$ with $\kr=\kr((1+\delta)\Wp)$, let $t=q+q_V+2^{d+1}$, and let $h$ be the smallest output width of the oracles and trees involved. For every adversary making $q$ quantum queries to $\RO$ and any number of signing queries,
+\[
+\Adv^{\mathsf{CERT\text{-}FORGE}}_{\mathcal A}\le 12t^2\varepsilon^\ast+\frac{48t^3+2q_V}{2^{h}}+2\Adv^{\mathsf{uf}}_{K}.
+\]
+\end{theorem}
+
+\noindent The certificate is the BCS transformation~\cite{bcs2016} of a one-round public-coin IOP whose prover commits to the leaf vector and whose verifier draws the $\kr$ coins, and the proof follows the analysis of~\cite[Sec.~2.9]{chiesa2019qrom}. Two features need care. The verifier's predicate involves signatures, which $\mathcal A$ obtains adaptively; and \cref{eq:coin} derives each coin from a separate query.
+
+\begin{proof}[Proof sketch]
+We replace the coin oracle by one oracle with $h\kr$-bit outputs per commitment and work in the compressed-oracle database framework (\cref{S:lem:extract}). Outside the collision event, a winning certificate requires the final database to contain a commitment whose coins all fall into committed leaves of insufficient weight; each query changes the probability of such an entry only slightly, which gives the $12t^2\varepsilon^\ast$ term after $t$ queries. The collision term covers the Merkle structures, and the forgery term covers reveals of honest attestors. The full proof is in \cref{S:sec:s-cert} of the online supplement.
+\end{proof}
+
+\noindent The proof needs no entropy property of honest signatures and no statement about \emph{when} a leaf was committed: a valid leaf at an honest position is either charged to $S_{M^\ast}$ or is a forgery extracted after $\mathcal A$ halts. Registered keys, including copies of honest keys, lie in $C$. Quantifying over all coin entries covers the adaptive choice of $\Ws$, $M^\ast$ and commitment. With $\Wp\ge W/4$, $(1+\delta)\Wp\le\Ws\le W<2^{64}$ (stakes are 64-bit integers in the contract) and $\delta=0.1$, we have $\kr<2^{11}$ and $\Ws^2/(\Wp2^{128})<2^{-62}$, so the reduction term changes $\varepsilon(\Ws)$ by a factor of at most $1+2^{-51}$.
+
+\subsection{The Quadratic Dependence on \texorpdfstring{$q$}{q} Is Necessary}
+
+\begin{theorem}[Quantum grinding attack]\label{thm:attack}
+Let $d=\lceil\log_2 N\rceil$ and $c_{\mathsf{ev}}=d+1+\kr$. Suppose the adversary corrupts $C$ with $a=w(C)\le\Wp$, receives no honest signatures, and some position outside $C$ or some padding position exists. Fix any $\Ws$ with $(1+\delta)\Wp\le\Ws\le W$, let $\beta=|\{y<2^{128}: y\bmod\Ws<a\}|/2^{128}$ and $\varepsilon_C=\beta^{\kr}$; then $\varepsilon_C\ge(a/\Ws)^{\kr}$. If $q\ge 2^{d+1}+c_{\mathsf{ev}}$, there is a quantum adversary making at most $q$ queries that wins $\mathsf{CERT\text{-}FORGE}$ with probability at least
+\[
+\frac{4}{\pi^2}(2T_G+1)^2\varepsilon_C\Big[1-(2T_G+1)^2\big(\varepsilon_C+(d+2)2^{-h}\big)\Big],
+\]
+where $T_G=\lfloor(q-2^{d+1}-c_{\mathsf{ev}})/(2c_{\mathsf{ev}})\rfloor$.
+\end{theorem}
+\begin{proof}[Proof sketch]
+The adversary signs with every corrupted key, packs the intervals into $[0,a)$ and grinds an $h$-bit salt in one tree leaf; a salt is marked if all $\kr$ coins fall below $a$, which holds for a fraction of at least $\varepsilon_C$ of the salts. Grover search over the salts with $T_G$ iterations finds a marked salt with the stated probability. The full proof is in \cref{S:sec:s-cert} of the online supplement.
+\end{proof}
+
+\begin{corollary}[Classical parameters are insufficient]\label{cor:loss}
+Consider the classical rule $\kr^{\mathsf{cl}}=\lceil(\lambda+\log_2 q)/\log_2(\Ws/\Wp)\rceil$ and $w(C)=\Wp$. The grinding term of \cref{thm:qrom} then guarantees only about $\lambda-\log_2 q-\log_2 12$ bits, and the attack of \cref{thm:attack} succeeds with probability about $(4/\pi^2)\,q^2(\Wp/\Ws)^{\kr}/c_{\mathsf{ev}}^2$. For $\lambda=128$, $q=2^{64}$, $d=16$, $\Ws/\Wp=2.55$ and $\kr=143$, the guarantee is $61.5$ bits ($60.4$ before rounding $\kr$ up) and the attack succeeds with probability $2^{-81.1}$. Both are far from the intended $2^{-128}$.
+\end{corollary}
+\begin{proof}[Proof sketch]
+Insert the classical rule $(\Wp/\Ws)^{\kr^{\mathsf{cl}}}\le2^{-(\lambda+\log_2q)}$ into the grinding term of \cref{thm:qrom} with $t\approx q$, and into \cref{thm:attack} with $w(C)=\Wp$ and $T_G\approx q/(2c_{\mathsf{ev}})$. The full proof is in \cref{S:sec:s-cert} of the online supplement.
+\end{proof}
+
+\noindent The upper bound and the attack differ by a factor of about $3\pi^2c_{\mathsf{ev}}^2$ ($2^{19.5}$ at these parameters), which is independent of $q$, so the quadratic dependence on $q$ is unavoidable. The attack needs corrupt weight close to $\Wp$: at $\Ws=0.85W$ with $w(C)=0.30W$ it reaches only $2^{-102.8}$. Depth limits~\cite{nistcfp2016} reduce Grover's gain in practice, so our rule is conservative. For the grinding term, the best attack's success probability in the example of \cref{cor:loss} thus lies between $2^{-81.1}$ and $2^{-61.5}$; only the factor $3\pi^2c_{\mathsf{ev}}^2$ remains open. The attack is a query-model statement.
+
+Deployed classical parameters, such as those of Algorand state proofs~\cite{algorand_stateproofs}, are discussed in the online supplement (\cref{S:sec:s-cert}).
+
+\subsection{Parameter Rule and Security Budget}\label{sec:rule}
+Write $\kappa_Q=\lceil\log_2 12\rceil=4$. Requiring $12t^2\varepsilon^\ast\le 2^{-\lambda}$ in \cref{thm:qrom}, with $t\le q(1+2^{-20})$ for $q=2^{64}$, gives the reveal rule
+\begin{equation}\label{eq:rule}
+\kr^{\mathsf{Q}}=\Big\lceil\frac{\lambda+2\log_2 q+\kappa_Q}{\log_2(\Ws/\Wp)}\Big\rceil ,
+\end{equation}
+since $12(1+2^{-20})^2(1+2^{-51})<16$ for $\Wp\ge W/4$. It controls only the \emph{grinding} term. For an arbitrary total query budget $T$ and a per-epoch grinding budget $\eta_g$, the exact sufficient rule is
+\[
+\kr(\Ws)\ge\Big\lceil\frac{\log_2(12T^2/\eta_g)}{-\log_2(\Wp/\Ws+\Ws/2^{128})}\Big\rceil ,
+\]
+which \cref{eq:rule} implies for $\eta_g=2^{-\lambda}$ in the regime $T\le q(1+2^{-20})$ and $\Wp\ge W/4$. $T$ counts all queries to the hash oracle on the L1 path: coins, certificate trees, $C_{\cert}$, checkpoint headers, withdrawal trees and key hashes. Scores and order keys use domain-separated inputs, which we model as independent oracles.
+
+The other terms need separate budgets. The commitment term has the form of the generic collision bound~\cite{bht1998}; it is an upper bound, and we know no attack that reaches it. In it, $h$ is the \emph{smallest} output width of every hash on the L1 path, because $\mathsf{Col}$ ranges over all of them : certificate trees, $C_{\cert}$, the checkpoint message $M_e$, the withdrawal tree, and the key hash $\eta_i$ that binds an attestor leaf to its key (\cref{thm:opf}). \Cref{tab:budget} combines all terms of \cref{thm:e2e} for the deployed Keccak-256 vault and for a 384-bit variant in which \emph{all} of these hashes have 384-bit outputs (on L1, two domain-separated Keccak-256 calls, $\Hash_{384}(x)=\mathrm{Keccak}(0x02\|x)\,\|\,\mathrm{Keccak}(0x03\|x)_{[0,128)}$, modeled as one random oracle). The key hash can be widened only with lazy key supply, because a key deployed as a contract is bound by \texttt{EXTCODEHASH}, whose output is fixed at 256 bits; with that mode, $h=256$ and the commitment term stays at the 256-bit value even if the trees are widened. \Cref{sec:h384-eval,sec:gas} measure the cost of widening.
+
+\begin{table}[t]
+\centering
+\caption{Security budget of \cref{thm:e2e} in the query model, for $T\le 2^{64}(1+2^{-20})$ total queries (honest and verification queries included), per checkpoint and over $E=2^{20}$ epochs. Values are $-\log_2$ of upper bounds. In the 384-bit column every hash on the L1 path, including the key hash $\eta_i$, has a 384-bit output.}
+\label{tab:budget}
+\scriptsize
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Term & \makecell{256-bit\\(deployed)} & \makecell{384-bit\\(lazy keys)}\\
+\midrule
+Grinding, one checkpoint $12T^2\varepsilon^\ast$, \cref{eq:rule} with $\lambda=128$ & $128$ & $128$\\
+Grinding, lifetime $E\cdot12T^2\varepsilon^\ast$, \cref{eq:rule} with $\lambda=128$ & $108$ & $108$\\
+Grinding, lifetime, rule with $\lambda+\log_2E=148$ ($\kr=208$ at $2.55$) & $128$ & $128$\\
+Commitments, one checkpoint $(60T^3+2q_V+2q_C)/2^h$ & $58.1$ & $186.1$\\
+Commitments, lifetime $E(60T^3+2q_V+2q_C)/2^h$ & $38.1$ & $166.1$\\
+Signatures $2E\Adv^{\mathsf{uf}}_{N_{\mathsf{tot}}}+\Adv^{\mathsf{uf}}_U$ & \multicolumn{2}{c}{ML-DSA assumption}\\
+Finality $\Pr[\mathsf{Fin}]$ & \multicolumn{2}{c}{ML-DSA assumption (\cref{prop:bft})}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The scope of the reveal rule is therefore the grinding term: it gives $128$ bits per checkpoint and, with $\lambda+\log_2E$, over the lifetime. With 256-bit hashes, the whole bound is limited by the commitment term to about $58$ bits per checkpoint and $38$ bits over $2^{20}$ epochs in the query model; this term is shared by every Keccak-256 Merkle structure on Ethereum, and generic collision search is no cheaper than $2^{128}$ classical work in realistic cost models~\cite{bernstein2009collisions}. A lifetime target of $2^{-128}$ for every term requires 384-bit hashes, lazy keys and the rule with $\lambda+\log_2E$; our prototype implements the 256-bit vault and measures the 384-bit components (\cref{sec:gas}).
+
+With $\lambda=128$ and $q=2^{64}$, the rule increases $\kr$ by a factor of $260/192=1.35$ over the classical rule; because certificate size grows with the number of \emph{distinct} reveals, the measured size overhead is smaller (\cref{sec:eval}). \Cref{tab:kr} lists $\kr$ for typical ratios. With $\Wp=\lfloor W/3\rfloor$ and $85\%$ participation, $\Ws/\Wp=2.55$, whereas certifying a two-thirds threshold ($\Ws/\Wp=1.28$) multiplies the cost by almost $4$. This is why we certify finality, which needs only $\Wp=\lfloor W/3\rfloor$ under $f<1/3$, rather than a supermajority vote.
+
+\begin{table}[t]
+\centering
+\caption{Reveal count $\kr$ for $\lambda=128$ and $\log_2 q=64$.}
+\label{tab:kr}
+\scriptsize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+$\Ws/\Wp$ & 1.25 & 1.5 & 2 & 2.55 & 3 & 4\\
+\midrule
+classical~\cite{micali2020compact} & 597 & 329 & 192 & 143 & 122 & 96\\
+QROM, \cref{eq:rule} ($\kappa_Q{=}4$) & 808 & 445 & 260 & 193 & 165 & 130\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Implementation pitfalls.}\label{sec:impl} Three omissions in the prototype of~\cite{myeprint} would each break soundness; the online supplement (\cref{S:sec:s-cert}) lists them and the checks that \cref{alg:cert} adds against them.

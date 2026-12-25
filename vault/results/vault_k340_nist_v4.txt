@@ -1,0 +1,45 @@
+No files changed, compilation skipped
+
+Ran 4 tests for test/PQVault_k340_nist.t.sol:PQVaultK340Test
+[PASS] testLatestEligibility() (gas: 332739592)
+Logs:
+  TIMING challenge deadline after late open-all (s since proposal): 863999
+  TIMING finalized at (s since proposal): 950398
+
+[PASS] testOpenAllK340() (gas: 336439092)
+Logs:
+  OPENALL340 k / txs / total calldata bytes: 341 11 1430572
+  OPENALL340 total exec gas / total tx gas (EIP-7623): 3038559 52965910
+  GAS340 respondLazy tx total: 8460832
+
+[PASS] testPipeline340NoDisputes() (gas: 3923468)
+Logs:
+  PIPE340 epoch / proposed at (h) / finalized at (h): 1 0 168
+  PIPE340 epoch / proposed at (h) / finalized at (h): 2 24 192
+  PIPE340 epoch / proposed at (h) / finalized at (h): 3 48 216
+  PIPE340 epoch / proposed at (h) / finalized at (h): 4 72 240
+  PIPE340 epoch / proposed at (h) / finalized at (h): 5 96 264
+  PIPE340 epoch / proposed at (h) / finalized at (h): 6 120 288
+  PIPE340 epoch / proposed at (h) / finalized at (h): 7 144 312
+  PIPE340 epoch / proposed at (h) / finalized at (h): 8 168 336
+  PIPE340 epoch / proposed at (h) / finalized at (h): 9 192 360
+  PIPE340 epoch / proposed at (h) / finalized at (h): 10 216 384
+  PIPE340 no open-all: checkpoints / relayer tx gas / last finalized at (h): 10 3561803 384
+
+[PASS] testPipeline340OpenAllEvery() (gas: 5856616219)
+Logs:
+  PIPE340 epoch / proposed at (h) / finalized at (h): 1 0 168
+  PIPE340 epoch / proposed at (h) / finalized at (h): 2 24 192
+  PIPE340 epoch / proposed at (h) / finalized at (h): 3 48 216
+  PIPE340 epoch / proposed at (h) / finalized at (h): 4 72 240
+  PIPE340 epoch / proposed at (h) / finalized at (h): 5 96 264
+  PIPE340 epoch / proposed at (h) / finalized at (h): 6 120 288
+  PIPE340 epoch / proposed at (h) / finalized at (h): 7 144 312
+  PIPE340 epoch / proposed at (h) / finalized at (h): 8 168 336
+  PIPE340 epoch / proposed at (h) / finalized at (h): 9 192 360
+  PIPE340 epoch / proposed at (h) / finalized at (h): 10 216 384
+  PIPE340 open-all on every checkpoint: checkpoints / relayer tx gas / last finalized at (h): 10 533229708 384
+
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 3.92s (4.58s CPU time)
+
+Ran 1 test suite in 3.92s (3.92s CPU time): 4 tests passed, 0 failed, 0 skipped (4 total tests)

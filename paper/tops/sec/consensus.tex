@@ -1,0 +1,109 @@
+\section{Leader Election: Fairness and Steering}\label{sec:consensus}
+
+Total stake is $1$; the adversary holds stake $\alpha$ (possibly split across identities, including offline honest validators). We analyze an \emph{ideal experiment} with independent uniform scores and prove that the QPoS-S seed of \cref{sec:design} realizes it against quantum adversaries.
+
+\subsection{Stake-Weighted Scores Form an Exponential Race}
+
+\begin{lemma}[Exponential race]\label{lem:race}
+Let $U_1,\dots,U_n$ be independent and uniform on $(0,1]$, and let $s_i=-\log_2 U_i/w_i$. Then the $s_i$ are independent, $s_i\sim\mathrm{Exp}(w_i\ln 2)$, so (i)~$\Pr[i\text{ has the lowest score}]=w_i/W$, and (ii)~splitting stake $w$ into identities $w',w''$ with $w'+w''=w$ leaves the coalition's winning probability unchanged (Sybil invariance). With $h$-bit values $u_i=\lceil U_i2^h\rceil/2^h$ and ties broken by the smaller identity, the winner differs from the continuous winner with probability at most $N(N-1)2^{-h}$.
+\end{lemma}
+\begin{proof}
+If $U$ is uniform on $(0,1]$, then $-\ln U\sim\mathrm{Exp}(1)$ and hence $-\log_2 U/w_i\sim\mathrm{Exp}(w_i\ln 2)$. For independent exponentials with rates $r_i$, the minimum is attained at $i$ with probability $r_i/\sum_l r_l$, which gives (i); the minimum of $\mathrm{Exp}(r')$ and $\mathrm{Exp}(r'')$ is $\mathrm{Exp}(r'+r'')$, which gives (ii). For the discretization, if the continuous winner $i$ loses to $j$ after rounding, then $U_j<U_i^{w_j/w_i}\le u_i^{w_j/w_i}\le u_j<U_j+2^{-h}$. So $U_j$ lies in an interval of length $2^{-h}$ below $U_i^{w_j/w_i}$, which has probability at most $2^{-h}$ for each of the $N(N-1)$ ordered pairs.
+\end{proof}
+
+\noindent\Cref{lem:race} is the weighted-sampling identity of~\cite{efraimidis2006} applied to the score of~\cite{QRL}. It is a statement about \emph{unselected} uniforms. If a party picks one of several inputs after seeing the oracle's outputs, the selected output is not uniform: keeping the larger of two independent uniforms gives a value with CDF $u^2$, although both inputs were distinct.
+
+\subsection{Steering Through Proposer-Dependent Seeds}
+In the hash-chain protocol of~\cite{QRL} and in the sidechain design of~\cite{myeprint}, each validator's score is computed from its own secret hash-chain value, so scores are private until their owners propose, and the seed is updated as
+\[\cS_{j+1}=\Hash(\cS_j\,\|\,\text{reveal of the \emph{actual} proposer of }j),\]
+and a skipped leader is replaced by the runner-up. A coalition can then influence $\cS_{j+1}$. If it leads slot $j$, it can publish its own block or skip and let the runner-up publish. If it holds the top $L$ positions, it can make any of $L+1$ proposers publish. Because the adversary knows its own future chain values, it can compute its \emph{own} best score in the next slot for each candidate seed. Honest scores remain unpredictable.
+
+\begin{proposition}[$m$-way steering]\label{prop:steer}
+Suppose that, before slot $T$, the adversary can choose $\cS_T$ among $m$ candidates; that under each candidate its own best score is a fresh $\mathrm{Exp}(\alpha)$ variable (rates in units of $\ln 2$), independent across candidates, while the honest best score is $\mathrm{Exp}(1-\alpha)$ and unobserved. Picking the candidate that minimizes its own best score is optimal and leads slot $T$ with probability $p_m(\alpha)=m\alpha/(1+(m-1)\alpha)$.
+\end{proposition}
+\begin{proof}
+For a fixed candidate with adversarial best score $X=x$, the adversary wins with probability $p=e^{-(1-\alpha)x}$, which decreases in $x$; minimizing $x$ is therefore optimal given its information. Writing $b=\alpha/(1-\alpha)$, we get $\Pr[p\le v]=\Pr[X\ge-\ln v/(1-\alpha)]=v^{b}$, that is, $p\sim\mathrm{Beta}(b,1)$. The best of $m$ independent candidates yields $\max_l p_l$, whose CDF is $v^{mb}$ and whose mean is $mb/(mb+1)=p_m(\alpha)$.
+\end{proof}
+
+\begin{corollary}[Steering under the runner-up rule]\label{cor:qrl}
+Consider proposer-dependent seeds in the race without threshold of~\cite{QRL}, and a single-identity adversary that uses only its decision at slot $T-1$. (a)~If it observes the honest runner-up's reveal before its publish-or-skip decision is irrevocable (e.g., rushing), it captures slot $T$ with probability $\alpha+\alpha^2(1-\alpha)/(1+\alpha)$. (b)~Otherwise, it captures slot $T$ with probability $\alpha\big(\alpha+(1-\alpha)\alpha^{1/(1-\alpha)}\big)+(1-\alpha)\alpha$. Both exceed $\alpha$. Splitting into more identities raises the probability of holding the top $L\ge 2$ ranks, hence the option count, so Sybil invariance fails.
+\end{corollary}
+\begin{proof}[Proof sketch]
+The adversary leads slot $T-1$ with probability $\alpha$ by \cref{lem:race}; otherwise it can still choose between the honest leader's seed and the runner-up's by skipping, which is the case $m=2$ of \cref{prop:steer}. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+\noindent For $\alpha=0.3$ the capture probability is $0.348$ ($+16\%$) in case~(a) and $0.338$ in case~(b); $p_{16}(0.1)=0.64$. Target slots matter because roles attach to slot indices, for example the last height of an epoch, whose state the checkpoint commits to, or the slot whose block includes or censors a dispute-relevant transaction.
+
+\subsection{Epoch Seeds: Ideal Model}
+
+In QPoS-S (\cref{sec:bft}), each validator reveals its committed secret $r_i$ in the previous epoch's reveal window, in an order drawn from the previous seed; the epoch seed hashes all reveals. Throughout, $\alpha<1/3$, and the bounds of this section concern the network after GST, when \cref{lem:incl} applies; before GST, honest reveals can be delayed and liveness and fairness may degrade, while safety (\cref{prop:bft}(a), \cref{thm:e2e}) is unaffected.
+
+In each slot, the scores rank all identities as a stake-weighted sample without replacement (\cref{lem:race},~\cite{efraimidis2006}). Ranks $1,\dots,L+1$ propose in rounds $0,\dots,L$ of the slot's BFT height (\cref{sec:bft}); the first of them that is online and not suppressed proposes the block that is committed after GST (\cref{prop:bft}). The adversary may suppress at most $B\le L$ honest identities per slot. Call a slot \emph{guaranteed} if its first $B+1$ ranks are honest; a guaranteed slot has an honest proposer whatever the adversary suppresses. Let $w_{\max}$ be the largest honest stake, $\alpha_B=\alpha/(1-Bw_{\max})$ and $p_B=1-(1-\alpha_B)^{B+1}$; without denial of service, $p_0=\alpha$.
+
+Let $i^\ast$ be the best-ranked honest identity of the tail (it reveals last among honest tail identities), $\tau^\ast$ the first time $r_{i^\ast}$ leaves validator $i^\ast$, and $c$ the number of (adversarial) identities ranked above $i^\ast$, which reveal after it. The adversary decides which of them reveal, so the reveal set takes at most $m=2^c$ values. Let $\mathsf{Fail}$ be the event that the tail contains no honest identity, or that the common phase or some tail sub-window has no guaranteed slot after its first slot. It depends only on the order and the previous schedule, both fixed before $\tau^\ast$.
+
+\begin{definition}[Ideal seed experiment]\label{def:ideal}
+An experiment is \emph{$m$-ideal} if, at time $\tau^\ast$, it samples for each of the at most $m$ possible reveal sets $b$ an independent uniform table of scores and next-epoch order keys, independent of everything before $\tau^\ast$; it makes all tables available to the adversary; and every party uses the table of the reveal set that actually results.
+\end{definition}
+
+\begin{theorem}[Leader election in the ideal model]\label{thm:schedule}
+In any $m$-ideal experiment with continuous scores: (a)~Given the reveal set, the proposer ranking of each slot is a fixed public function of the table. No adversarial action within the epoch (skipping, withholding proposals, choosing among its identities) changes any ranking, except by removing the adversary's own identities. If $m=1$, slot leaders are independent across slots and distributed as in \cref{lem:race}. (b)~The adversary chooses the table among at most $m\le 2^c$ candidates by withholding a subset of its late reveals. A slot is not guaranteed with probability at most $p_B$ under each candidate, and the adversary can propose only in such slots. It proposes in a fixed target slot with probability at most $1-(1-p_B)^m$, and its expected fraction of the $k$ slots of the epoch is at most $p_B+\sqrt{c\ln 2/(2k)}$. (c)~The probability that none of $n$ specified slots is guaranteed is at most $\min\{1,mp_B^{n}\}$. For a window of $n$ consecutive slots whose start the adversary may choose after seeing the schedule, it is at most $\min\{1,(k-n+1)mp_B^{n}\}$.
+\end{theorem}
+\begin{proof}[Proof sketch]
+Part~(a) holds because the ranking of a slot sorts a row of the table, which no action within the epoch changes; for $m=1$, \cref{lem:race} applies. For~(b), given the ranks already drawn, the next rank is adversarial with probability at most $\alpha/(1-g)$, where $g$ is the honest stake ranked so far; this bounds one slot under one candidate table, and the adversary's choice among $m$ independent tables costs at most a factor $m$. Part~(c) follows from the independence of the slots under the selected table. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\noindent The fallback proposers matter only under denial of service: with $L\ge B$, a slot loses its honest proposer only if it is not guaranteed.
+
+\begin{lemma}[Reveals are included]\label{lem:incl}
+Suppose that slots are QPoS-S/BFT heights (\cref{sec:bft}), that the network is after GST with delays at most $\Delta_{\mathcal S}$ and timeouts as in \cref{prop:bft}(b) with $r_0=0$, and that an honest proposer includes every reveal it received before proposing, at least $\Delta_{\mathcal S}$ after its height started. If a phase or sub-window of $\ell$ slots has a guaranteed slot after its first slot, every honest reveal of that phase or sub-window is included. Under each candidate table of the epoch that contains the window, this fails with probability at most $p_B^{\ell-1}$.
+\end{lemma}
+\begin{proof}[Proof sketch]
+A reveal sent at the start of its sub-window reaches every honest validator within $\Delta_{\mathcal S}$; by \cref{prop:bft}(b), every height after GST commits, and some height of the sub-window has an honest, online, unsuppressed first-ranked proposer, which includes all pending transactions. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\begin{proposition}[Late reveals are rare]\label{prop:late}
+Consider consecutive $m$-ideal epochs, each with respect to its own $c$, starting from an epoch with $c=0$. Let $\mu=(1-2\alpha)/(1-3\alpha)$, and let $\mathsf{OK}_e$ be the event that $\mathsf{Fail}$ occurs in none of the epochs up to $e$. Then, for every epoch $e$ and every $x\ge1$,
+\[
+\Pr[c_e\ge x\wedge\mathsf{OK}_e]\le\mu\alpha^x,\qquad\mathbb E[2^{c_e}\mathbf 1_{\mathsf{OK}_e}]\le\mu,\qquad
+\Pr[\mathsf{OK}_{e-1}\wedge\neg\mathsf{OK}_e]\le\delta_{\mathsf{LE}},
+\]
+where $\delta_{\mathsf{LE}}=\mu(\alpha^{L_t}+L_tp_B^{\ell_s-1}+p_B^{\ell_0-1})$. The adversary proposes in a fixed target slot of epoch $e$ with probability at most $\pi_{\mathsf{cap}}+e\delta_{\mathsf{LE}}$, where
+\[
+\pi_{\mathsf{cap}}=p_B+\sum_{x\ge1}\min\{1,\mu\alpha^x\}\big((1-p_B)^{2^{x-1}}-(1-p_B)^{2^x}\big).
+\]
+\end{proposition}
+\begin{proof}[Proof sketch]
+The registrations and the corrupt set of an epoch's reveal window are fixed before that epoch's candidate tables are sampled, so its order is a stake-weighted sample whose first $x$ ranks are all adversarial with probability at most $\alpha^x$. By \cref{lem:incl}, an honest identity in the tail reveals in time, which bounds the number of late adversarial reveals; a union bound over epochs gives the claim. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\noindent For $B=0$ and $\alpha=0.1$, $0.2$, $0.3$, $\pi_{\mathsf{cap}}=0.112$, $0.265$, $0.622$, and with $L_t=25$ and $\ell_s=\ell_0=52$, $\delta_{\mathsf{LE}}\le2^{-41.4}$ at $\alpha=0.3$ ($2^{-40.7}$ with $B=1$). Because rank~$1$ of the order is drawn in proportion to stake, Sybil splitting does not help the adversary obtain the last positions. The online supplement (\cref{S:sec:s-consensus}) gives further values.
+
+\subsection{From the Ideal Model to the Protocol, Against Quantum Adversaries}
+
+
+
+
+\begin{theorem}[Ideal to real, QROM]\label{thm:fresh}
+Model the commitment and seed functions of QPoS-S, cSHAKE256 with distinct tags, as a quantum random oracle independent of the score oracle $\RO$ and of ML-DSA's internal hashing. Let commitments, secrets and seeds have $n_c$, $n_r$ and $n_s$ bits, and let identities and epochs be fixed-length fields of $n_p$ bits in total. Assume mildly adaptive corruption (\cref{sec:model}), the conditions of \cref{lem:incl}, that $\mathsf{Fail}$ does not occur, and that $c\le\bar c$; on $\neg\mathsf{Fail}$, $\bar c=L_t-1$ suffices. Let $m=2^{\bar c}$, and let $t$ count all oracle queries of all parties before $\tau^\ast$. Then there is an $m$-ideal experiment such that, for every $[0,1]$-valued function $F$ of the epoch's leaders and the adversary's final output,
+\begin{align*}
+\big|\mathbb E_{\mathsf{real}}[F]-\mathbb E_{\mathsf{ideal}}[F]\big|&\le\epsilon_{\mathsf{lead}},\\
+\epsilon_{\mathsf{lead}}&=\frac{2^{n_p+2n_r}}{2^{n_c+1}}+\frac{2t}{2^{n_r/2}}+\frac{2t\sqrt m}{2^{n_s/2}}+\frac{m^2}{2^{n_s+1}}.
+\end{align*}
+Queries made after $\tau^\ast$ do not appear in the bound.
+\end{theorem}
+\begin{proof}[Proof sketch]
+We first make commitments binding (each accepted reveal must be the smallest opening of its commitment), which fails only on an oracle collision. A hybrid then answers commitment and seed queries made before $\tau^\ast$ with an independent oracle and reprograms the seed inputs of the at most $m$ possible reveal sets at $\tau^\ast$. By a reprogramming lemma in the style of Bennett et al.~\cite{bbbv1997}, the adversary distinguishes the hybrid from the real experiment only through its query magnitude on the hidden inputs, which gives the stated bound; the hybrid is an $m$-ideal experiment. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\noindent QPoS-S uses $n_r=n_s=512$, $n_c=1536$ and $64$-bit identity and epoch fields ($n_p=128$). For $t=2^{64}$ and $\bar c=L_t-1=24$, the four terms are $2^{-385}$, $2^{-191}$, $2^{-179}$ and $2^{-465}$, so $\epsilon_{\mathsf{lead}}\le 2^{-178.9}$. The value $\bar c=24$ is a worst case; by \cref{prop:late}, $c$ is usually $0$ or $1$. Scores and order keys use $\Hash$ with $h=256$. The wide secrets and seeds keep the two hiding terms small. The wide commitments make binding statistical in the QROM, so the proof needs no argument about computationally binding commitments against quantum adversaries. In practice, SHAKE-based binding is capped at the function's 256-bit security claim.
+
+\begin{corollary}[Real protocol]\label{cor:real}
+Let $m=2^{L_t-1}$ and $\epsilon_{\mathsf{LE}}=\epsilon_{\mathsf{lead}}+\epsilon_{\mathsf{disc}}$, where $\epsilon_{\mathsf{disc}}=(k+1)mN(N-1)2^{-h}$ applies \cref{lem:race} to the $k$ slot races and the order race of each candidate, and $N$ counts all registered identities. Against quantum adversaries with mildly adaptive corruption, under the conditions of \cref{lem:incl}, every bound of \cref{thm:schedule,prop:late,lem:incl} holds in the real protocol, for the first $E$ epochs, up to an additive $2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})$. In particular, the adversary proposes in a fixed target slot with probability at most $\pi_{\mathsf{cap}}+2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})$, and an epoch has no guaranteed slot among $n$ consecutive slots placed by the adversary with probability at most $(k-n+1)\mu p_B^{n}+2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})$.
+\end{corollary}
+\begin{proof}[Proof sketch]
+Replace the epochs by $m$-ideal ones one at a time using \cref{thm:fresh}; each step costs $\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}}$, with $\delta_{\mathsf{LE}}$ from \cref{prop:late}, and the bounds of \cref{thm:schedule} then hold for the idealized epochs. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\para{Consequences.} By \cref{cor:real}, an honest transaction is included, and hence final (\cref{prop:bft}), within $n$ slots of any start chosen after the schedule is public, except with probability $\zeta+2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})$, whenever $n\ge\ln(k\mu/\zeta)/(-\ln p_B)$. For $\alpha=0.3$ and $k=2000$, $\zeta=2^{-40}$ needs $n=31$ slots without denial of service and $n=56$ with $B=1$, and for $E=2^{20}$ epochs $2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})<2^{-19}$. The online supplement (\cref{S:sec:s-consensus}) discusses the reveal window and suspension.
+
+\para{Long-range attacks.} A posterior corruption of retired keys allows the adversary to build an alternative history~\cite{gazi2018stakebleeding}. Signature unforgeability, on which the analysis of~\cite{myeprint} relied, does not prevent this. In PQ-Vault, $\Vault$ accepts only checkpoints for the epoch after its latest finalized checkpoint, verified against the attestor commitment $\Ratt^{e}$ fixed by that checkpoint. Bootstrapping nodes use the vault log as their weak-subjectivity source. Under \cref{asm:l1}, an alternative history that forks before the latest anchored checkpoint is rejected outright. A fork after it requires a certificate for the current attestor set, whose members are still bonded by our unbonding condition; forging one is bounded by \cref{thm:qrom,thm:opf}.

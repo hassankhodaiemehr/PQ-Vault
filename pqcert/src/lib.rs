@@ -15,12 +15,28 @@ pub mod sig {
     /// D2/D3/D5: CRYSTALS-Dilithium round 3 (`crystals-dilithium` crate).
     /// M44: FIPS 204 ML-DSA-44 (RustCrypto `ml-dsa` crate, pinned =0.1.1): pure ML-DSA, empty context,
     /// deterministic signing variant (rnd = 0^32); keygen = ML-DSA.KeyGen_internal from the 32-byte seed.
-    pub enum Scheme { D2, D3, D5, F512, M44 }
+    /// M65/M87: FIPS 204 ML-DSA-65/87, same crate and conventions.
+    pub enum Scheme { D2, D3, D5, F512, M44, M65, M87 }
+    macro_rules! mldsa_keygen { ($P:ty, $seed:expr) => {{
+        let mut xi = [0u8; 32]; xi.copy_from_slice(&$seed[..32]);
+        let sk = ml_dsa::SigningKey::<$P>::from_seed(&xi.into());
+        (ml_dsa::Keypair::verifying_key(&sk).encode().to_vec(), xi.to_vec())
+    }}}
+    macro_rules! mldsa_sign { ($P:ty, $kp:expr, $msg:expr) => {{
+        let mut xi = [0u8; 32]; xi.copy_from_slice(&$kp[..32]);
+        let esk = ml_dsa::ExpandedSigningKey::<$P>::from_seed(&xi.into());
+        esk.sign_deterministic($msg, &[]).expect("ctx <= 255").encode().to_vec()
+    }}}
+    macro_rules! mldsa_verify { ($P:ty, $pk:expr, $msg:expr, $sig:expr) => {{
+        let Ok(enc) = ml_dsa::EncodedVerifyingKey::<$P>::try_from($pk) else { return false };
+        let Ok(s) = ml_dsa::Signature::<$P>::try_from($sig) else { return false };
+        ml_dsa::VerifyingKey::<$P>::decode(&enc).verify_with_context($msg, &[], &s)
+    }}}
     impl Scheme {
-        pub fn parse(s: &str) -> Scheme { match s { "D3" => Scheme::D3, "D5" => Scheme::D5, "F512" => Scheme::F512, "M44" => Scheme::M44, _ => Scheme::D2 } }
-        pub fn name(&self) -> &'static str { match self { Scheme::D2 => "Dilithium2-r3", Scheme::D3 => "Dilithium3-r3", Scheme::D5 => "Dilithium5-r3", Scheme::F512 => "Falcon-512", Scheme::M44 => "ML-DSA-44 (FIPS 204)" } }
-        pub fn pk_len(&self) -> usize { match self { Scheme::D2 => dilithium2::PUBLICKEYBYTES, Scheme::D3 => dilithium3::PUBLICKEYBYTES, Scheme::D5 => dilithium5::PUBLICKEYBYTES, Scheme::F512 => fal::public_key_bytes(), Scheme::M44 => 1312 } }
-        pub fn sig_len(&self) -> usize { match self { Scheme::D2 => dilithium2::SIGNBYTES, Scheme::D3 => dilithium3::SIGNBYTES, Scheme::D5 => dilithium5::SIGNBYTES, Scheme::F512 => fal::signature_bytes(), Scheme::M44 => 2420 } }
+        pub fn parse(s: &str) -> Scheme { match s { "D3" => Scheme::D3, "D5" => Scheme::D5, "F512" => Scheme::F512, "M44" => Scheme::M44, "M65" => Scheme::M65, "M87" => Scheme::M87, _ => Scheme::D2 } }
+        pub fn name(&self) -> &'static str { match self { Scheme::D2 => "Dilithium2-r3", Scheme::D3 => "Dilithium3-r3", Scheme::D5 => "Dilithium5-r3", Scheme::F512 => "Falcon-512", Scheme::M44 => "ML-DSA-44 (FIPS 204)", Scheme::M65 => "ML-DSA-65 (FIPS 204)", Scheme::M87 => "ML-DSA-87 (FIPS 204)" } }
+        pub fn pk_len(&self) -> usize { match self { Scheme::D2 => dilithium2::PUBLICKEYBYTES, Scheme::D3 => dilithium3::PUBLICKEYBYTES, Scheme::D5 => dilithium5::PUBLICKEYBYTES, Scheme::F512 => fal::public_key_bytes(), Scheme::M44 => 1312, Scheme::M65 => 1952, Scheme::M87 => 2592 } }
+        pub fn sig_len(&self) -> usize { match self { Scheme::D2 => dilithium2::SIGNBYTES, Scheme::D3 => dilithium3::SIGNBYTES, Scheme::D5 => dilithium5::SIGNBYTES, Scheme::F512 => fal::signature_bytes(), Scheme::M44 => 2420, Scheme::M65 => 3309, Scheme::M87 => 4627 } }
         /// returns (pk, sk_bytes); for M44 sk_bytes is the 32-byte FIPS 204 seed xi
         pub fn keygen(&self, seed: &[u8]) -> (Vec<u8>, Vec<u8>) {
             match self {
@@ -28,11 +44,9 @@ pub mod sig {
                 Scheme::D3 => { let k = dilithium3::Keypair::generate(Some(seed)); (k.public.to_bytes().to_vec(), k.to_bytes().to_vec()) }
                 Scheme::D5 => { let k = dilithium5::Keypair::generate(Some(seed)); (k.public.to_bytes().to_vec(), k.to_bytes().to_vec()) }
                 Scheme::F512 => { let _ = seed; let (pk, sk) = fal::keypair(); (pk.as_bytes().to_vec(), sk.as_bytes().to_vec()) }
-                Scheme::M44 => {
-                    let mut xi = [0u8; 32]; xi.copy_from_slice(&seed[..32]);
-                    let sk = ml_dsa::SigningKey::<ml_dsa::MlDsa44>::from_seed(&xi.into());
-                    (ml_dsa::Keypair::verifying_key(&sk).encode().to_vec(), xi.to_vec())
-                }
+                Scheme::M44 => mldsa_keygen!(ml_dsa::MlDsa44, seed),
+                Scheme::M65 => mldsa_keygen!(ml_dsa::MlDsa65, seed),
+                Scheme::M87 => mldsa_keygen!(ml_dsa::MlDsa87, seed),
             }
         }
         pub fn sign(&self, kp: &[u8], msg: &[u8]) -> Vec<u8> {
@@ -41,11 +55,9 @@ pub mod sig {
                 Scheme::D3 => dilithium3::Keypair::from_bytes(kp).sign(msg).to_vec(),
                 Scheme::D5 => dilithium5::Keypair::from_bytes(kp).sign(msg).to_vec(),
                 Scheme::F512 => fal::detached_sign(msg, &fal::SecretKey::from_bytes(kp).unwrap()).as_bytes().to_vec(),
-                Scheme::M44 => {
-                    let mut xi = [0u8; 32]; xi.copy_from_slice(&kp[..32]);
-                    let esk = ml_dsa::ExpandedSigningKey::<ml_dsa::MlDsa44>::from_seed(&xi.into());
-                    esk.sign_deterministic(msg, &[]).expect("ctx <= 255").encode().to_vec()
-                }
+                Scheme::M44 => mldsa_sign!(ml_dsa::MlDsa44, kp, msg),
+                Scheme::M65 => mldsa_sign!(ml_dsa::MlDsa65, kp, msg),
+                Scheme::M87 => mldsa_sign!(ml_dsa::MlDsa87, kp, msg),
             }
         }
         pub fn verify(&self, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
@@ -55,11 +67,9 @@ pub mod sig {
                 Scheme::D3 => dilithium3::PublicKey::from_bytes(pk).verify(msg, sig),
                 Scheme::D5 => dilithium5::PublicKey::from_bytes(pk).verify(msg, sig),
                 Scheme::F512 => fal::verify_detached_signature(&fal::DetachedSignature::from_bytes(sig).unwrap(), msg, &fal::PublicKey::from_bytes(pk).unwrap()).is_ok(),
-                Scheme::M44 => {
-                    let Ok(enc) = ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa44>::try_from(pk) else { return false };
-                    let Ok(s) = ml_dsa::Signature::<ml_dsa::MlDsa44>::try_from(sig) else { return false };
-                    ml_dsa::VerifyingKey::<ml_dsa::MlDsa44>::decode(&enc).verify_with_context(msg, &[], &s)
-                }
+                Scheme::M44 => mldsa_verify!(ml_dsa::MlDsa44, pk, msg, sig),
+                Scheme::M65 => mldsa_verify!(ml_dsa::MlDsa65, pk, msg, sig),
+                Scheme::M87 => mldsa_verify!(ml_dsa::MlDsa87, pk, msg, sig),
             }
         }
     }

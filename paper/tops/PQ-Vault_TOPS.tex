@@ -1,0 +1,1728 @@
+\documentclass[acmsmall,screen,nonacm]{acmart}
+\settopmatter{printacmref=false}
+\setcopyright{none}
+\acmJournal{TOPS}
+
+\usepackage{mathtools}
+\usepackage{enumitem}
+\usepackage{multirow,array,makecell}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes,fit,calc,backgrounds}
+\usepackage[capitalize,nameinlink]{cleveref}
+
+\newtheorem{assumption}{Assumption}
+\renewcommand{\theassumption}{A\arabic{assumption}}
+\crefname{assumption}{Assumption}{Assumptions}
+
+\newcommand{\negl}{\mathsf{negl}}
+\newcommand{\Adv}{\mathsf{Adv}}
+\newcommand{\Ws}{W_{\mathsf{s}}}
+\newcommand{\Wp}{W_{\mathsf{p}}}
+\newcommand{\Rsig}{R_{\mathsf{sig}}}
+\newcommand{\Ratt}{R_{\mathsf{att}}}
+\newcommand{\kr}{k_{\mathsf{rev}}}
+\newcommand{\cert}{\mathsf{cert}}
+\newcommand{\Vault}{\mathsf{Vault}}
+\newcommand{\mldsa}{\textsf{ML-DSA}}
+\newcommand{\Hash}{\mathsf{H}}
+\newcommand{\RO}{\rho}
+\newcommand{\cS}{\mathfrak{S}}
+\newcommand{\para}[1]{\paragraph{#1}}
+
+
+% space management
+\setlength{\textfloatsep}{10pt plus 2pt minus 3pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlist{itemsep=1pt,parsep=0pt,topsep=3pt,partopsep=0pt}
+\AtBeginDocument{\setlength{\abovedisplayskip}{5pt plus 2pt minus 2pt}\setlength{\belowdisplayskip}{5pt plus 2pt minus 2pt}\setlength{\abovedisplayshortskip}{2pt plus 2pt}\setlength{\belowdisplayshortskip}{3pt plus 2pt minus 1pt}}
+
+\usepackage{xr}
+\externaldocument[S:]{supp/supplement}
+
+\begin{document}
+
+\title{PQ-Vault: Provably Quantum-Safe Asset Custody for Unmodified Ethereum}
+
+\author{Hassan Khodaiemehr}
+\email{hassan.khodaiemehr@ubc.ca}
+\affiliation{%
+  \institution{University of British Columbia (Okanagan Campus)}
+  \city{Kelowna}
+  \state{BC}
+  \country{Canada}}
+\author{Khadijeh Bagheri}
+\email{khadijeh.bagheri@ubc.ca}
+\affiliation{%
+  \institution{University of British Columbia (Okanagan Campus)}
+  \city{Kelowna}
+  \state{BC}
+  \country{Canada}}
+\author{Chen Feng}
+\email{chen.feng@ubc.ca}
+\affiliation{%
+  \institution{University of British Columbia (Okanagan Campus)}
+  \city{Kelowna}
+  \state{BC}
+  \country{Canada}}
+
+\renewcommand{\shortauthors}{Khodaiemehr et al.}
+
+\begin{abstract}
+A quantum computer could recover the key of any Ethereum account whose public key appears on chain. We prove that no sidechain or bridge that leaves Ethereum's rules unchanged can protect such accounts: their funds must move into a contract whose release condition relies only on quantum-safe primitives. We design \emph{PQ-Vault}, a custody system for unmodified Ethereum that combines such a vault, a proof-of-stake sidechain with ML-DSA signatures and a Tendermint-style finality protocol, compact certificates for its checkpoints, and an optimistic dispute protocol. Its guarantees hold as long as Ethereum itself keeps executing contracts and including transactions. We give the first security proof of compact certificates against quantum attackers and a matching attack. With classically chosen parameters, the guarantee for the grinding term falls from 128 to about 60 bits. A simple reveal rule restores 128 bits for that term per checkpoint, and over the lifetime with a slightly larger reveal count. With Keccak-256 commitments, the collision terms of our bound give only about 58 bits per checkpoint and 38 bits over a million epochs in the query model; a 384-bit variant, which we evaluate by its measured on-chain components rather than as a full vault, raises them to $186$ and $166$ bits. We show that a common seed-update rule in hash-chain proof of stake lets an attacker steer chosen slots and profit from splitting its stake, and we give an election whose steering gain and inclusion delay are provably bounded against quantum attackers. Since compressing certificates with a pairing-based SNARK breaks quantum security, we use fraud proofs that need a single signature check. For 65,536 validators, an ML-DSA-44 certificate is 0.81\,MB, 256 times smaller than all signatures and keys, and verifies in about 22\,ms. The vault accepts a checkpoint for about 400,000 gas, needs no per-validator key registration, and, in our latency model, lets a user withdraw about seven days after requesting it. A network simulation of the sidechain finalizes over 95\% of blocks within one 4-second slot with 20\% of validators offline.
+\end{abstract}
+
+
+\begin{CCSXML}
+<ccs2012>
+<concept><concept_id>10002978.10002979.10002983</concept_id><concept_desc>Security and privacy~Cryptanalysis and other attacks</concept_desc><concept_significance>300</concept_significance></concept>
+<concept><concept_id>10002978.10002979.10002981</concept_id><concept_desc>Security and privacy~Public key (asymmetric) techniques</concept_desc><concept_significance>500</concept_significance></concept>
+<concept><concept_id>10002978.10003006.10003013</concept_id><concept_desc>Security and privacy~Distributed systems security</concept_desc><concept_significance>500</concept_significance></concept>
+</ccs2012>
+\end{CCSXML}
+\ccsdesc[500]{Security and privacy~Public key (asymmetric) techniques}
+\ccsdesc[500]{Security and privacy~Distributed systems security}
+\ccsdesc[300]{Security and privacy~Cryptanalysis and other attacks}
+
+\keywords{Post-quantum cryptography, blockchain, Ethereum, asset custody, sidechain, proof of stake, BFT consensus, compact certificates, quantum random oracle model, ML-DSA, optimistic verification}
+
+\maketitle
+
+\section{Introduction}\label{sec:intro}
+
+Ethereum authenticates every externally owned account (EOA) with ECDSA over secp256k1, and its consensus layer relies on BLS signatures over pairing-friendly curves. Shor's algorithm~\cite{shor1997} breaks both in polynomial time. Once a cryptographically relevant quantum computer (CRQC) exists, which we call \emph{Q-day}, an adversary can empty any account whose public key has appeared on chain: it recovers the secret key and signs a valid transaction~\cite{aggarwal2018quantum,stewart2018committing,babbush2026securing}. Users and applications therefore need a way to hold value \emph{today} that stays safe after Q-day, using post-quantum (PQ) cryptography, without waiting for changes to Layer~1 (L1).
+
+\para{Existing approaches.} Four lines of work address this problem, and each solves part of it. \emph{Protocol migration} is the long-term solution, through an emergency hard fork that freezes ECDSA and recovers accounts~\cite{buterin2024emergency}, PQ precompiles~\cite{eip8051}, native PQ account authorization~\cite{eip8141,eip8164}, a PQ key registry for validators~\cite{eip8450}, hash-based signature aggregation for consensus~\cite{drake2025hashsig}, and migration with seed proofs~\cite{jin2026correctable}. All of them change L1 on an uncertain timeline. \emph{PQ ledgers}, such as QRL~\cite{QRL}, Abelian~\cite{abelian_website} and permissioned designs~\cite{Refblock14,cryptoeprint:2020/205}, run PQ consensus and accounts in production, but secure their own assets, not those on Ethereum. \emph{PQ smart accounts} already run on unmodified Ethereum, using Solidity verifiers for ML-DSA and Falcon~\cite{zknox_dilithium,zknox_falcon} or hash-based signatures~\cite{kysil2025poqeth}. Each operation pays millions of gas for an on-chain ML-DSA verification. \emph{Sidechains, bridges and light-client certificates}~\cite{gazi2019pos,micali2020compact,algorand_stateproofs,chaidos2021mithril,xie2022zkbridge} make cross-chain verification succinct and amortize it over many users. PQ sidechain designs for Ethereum~\cite{myeprint} combine them with PQ signatures and hash-based proofs~\cite{Virgo_conf}. Their security arguments assume classical adversaries. To our knowledge, no existing approach yet offers a custody architecture that runs on unmodified Ethereum today, keeps every check on the release path PQ, is proven secure against quantum adversaries end to end, and amortizes its cost across users.
+
+\para{Scope.} We protect assets against the failure of \emph{account-level} cryptography. We assume that Ethereum keeps executing contract code as specified and includes honest transactions in bounded time (\cref{asm:l1}). A CRQC that breaks ECDSA also breaks Ethereum's BLS consensus signatures, so this assumption is not implied by our threat model. It holds if L1 consensus is not attacked, for example because consensus keys migrate first~\cite{eip8450}, or if consensus is restored by a fork that preserves contract state~\cite{buterin2024emergency}. If L1 integrity survives, PQ-Vault protects escrowed assets without any change to Ethereum's rules, so their protection need not wait for account migration (\cref{sec:scope}).
+
+\para{Research problem and the challenges of our architecture.} The research problem is to let users hold value on unmodified Ethereum so that, after Q-day, it moves only with the owner's PQ authorization, at a cost shared among users. Answering it raises a first question that any design faces, and three further questions that arise from the architecture we choose: a PQ sidechain whose checkpoints an L1 contract accepts. (1)~\emph{What can an external layer protect at all?} A PQ proof does not change which transactions L1 accepts, so a quantum adversary spends any asset that an ECDSA signature can spend (\cref{prop:impossible}). (2)~\emph{Are succinct checkpoint certificates still sound?} Compact certificates~\cite{micali2020compact} are proven in the classical random-oracle model, where grinding with $q$ queries gains a factor $q$. Grover's algorithm~\cite{grover1996} gains a factor of order $q^2$, and classically chosen parameters keep only about $60$ of $128$ bits (\cref{cor:loss}). (3)~\emph{Is PQ leader election fair?} In hash-chain proof of stake (PoS)~\cite{QRL}, the next seed depends on who proposes. A leader can steer it by skipping, and splitting stake pays off (\cref{prop:steer,cor:qrl}). A fix must also hold against superposition queries. (4)~\emph{Can verification on L1 be cheap without losing PQ security?} A pairing-based SNARK saves gas but puts a quantum-breakable assumption on the path that L1 executes (\cref{prop:snark}). \Cref{sec:rationale} compares this architecture with the alternatives.
+
+\para{Contributions.} We present \emph{PQ-Vault}, a custody architecture for unmodified Ethereum that answers these questions, each with a proof and an evaluation (\cref{fig:arch}; the online supplement, \cref{S:tab:contrib}, maps each to its results). The status of each part is given in brackets: (C1)~a vault released only by ML-DSA and hash checks [implemented], with an identity binding and quantum canary [specified, not implemented]; (C2)~a QROM analysis of compact certificates, a matching attack and a reveal rule [proved; implemented in Rust and Solidity]; (C3)~QPoS-S, a steering-resistant and Sybil-proof stake-weighted election, combined with a finality protocol in the style of Tendermint whose safety rests on its committee threshold, its locking rules and ML-DSA vote authentication [proved; simulated]; (C4)~single-reveal fraud proofs in place of SNARK compression, with bonded data-availability challenges, keys supplied as calldata and pipelined checkpoints [proved; implemented]; (C5)~an evaluation with real ML-DSA certificates for up to $65{,}536$ validators, a Solidity vault, a TCP deployment of certification and a network simulation of the sidechain, released as an open artifact~\cite{pqvault_artifact} [measured]. PQ-Vault needs no change to L1. One checkpoint per epoch, accepted for about $4\times10^5$ gas, serves all users, and no validator key is registered on L1. A preprint of an earlier version appeared as~\cite{pqvault_arxiv}.
+
+
+
+\section{Background and Related Work}\label{sec:related}
+
+\para{Quantum threats.} Shor's algorithm breaks ECDSA, EdDSA and BLS, and Grover's algorithm speeds up preimage search~\cite{aggarwal2018quantum}. Babbush et al.~\cite{babbush2026securing} estimate that Shor's algorithm for 256-bit elliptic-curve discrete logarithms can run on fewer than half a million physical qubits, and that a precomputed (``primed'') fast-clock machine could recover a key in about nine minutes after the public key appears. They distinguish \emph{on-spend} attacks, which must break a key before the transaction that exposed it settles, from \emph{at-rest} attacks on keys exposed for long periods. We adopt the corresponding distinction between slow and fast quantum attackers of~\cite{stewart2018committing} and discuss fast attackers in \cref{sec:fast}.
+
+\para{Ethereum's PQ migration.} EIP-8141~\cite{eip8141} adds a frame transaction whose validity and gas payment are defined by EVM calls, with a hash-based protocol verifier (leanSPHINCS). EIP-8164~\cite{eip8164} lets an EOA install an ML-DSA-44 key, after which its ECDSA-signed transactions are rejected. EIP-8450~\cite{eip8450} registers dormant hash-based (leanXMSS) consensus keys for validators, in preparation for a later signature switch. Jin et al.~\cite{jin2026correctable} propose a migration in which owners enroll ML-DSA keys before a deadline and can later recover frozen accounts with a one-transaction hash-based STARK proof of knowledge of their BIP-39 seed. Each of these proposals requires one or more hard forks, and hash-based multi-signatures with succinct aggregation~\cite{drake2025hashsig} target PQ consensus signatures; \cref{tab:related} gives their costs. These approaches protect accounts or consensus \emph{natively} once deployed. PQ-Vault protects escrowed assets \emph{before} they are deployed, and its watchers and relayers can adopt native PQ accounts once they exist (\cref{sec:fast}).
+
+\para{PQ verification on the current EVM.} ZKNOX provides Solidity verifiers for ML-DSA and Falcon~\cite{zknox_dilithium,zknox_falcon}; we build on its ML-DSA verifiers. Poqeth~\cite{kysil2025poqeth} implements W-OTS$^+$, XMSS, SPHINCS$^+$ and MAYO verification in the EVM, both fully on chain and in an optimistic mode based on naysayer proofs~\cite{seres2024naysayer}, in which a stored proof is accepted unless someone shows within a challenge window that it is invalid, at the price of a synchrony assumption and one honest monitor (costs in \cref{tab:related}). Our dispute protocol is a naysayer-style optimistic verifier specialized to compact certificates: the conjunctive structure of certificate verification makes every naysayer proof a single record check (\cref{sec:opf}).
+
+\para{PQ ledgers.} QRL~\cite{QRL}, Abelian~\cite{abelian_website}, PQFabric~\cite{Refblock14} and SodsBC~\cite{cryptoeprint:2020/205} secure their own ledgers. To our knowledge, which Ethereum assets an external PQ layer can protect has not been formalized before.
+
+\para{Sidechains, light clients and aggregation.} PoS sidechains were formalized in~\cite{gazi2019pos}. Light-client proofs include compact certificates and Algorand state proofs~\cite{micali2020compact,algorand_stateproofs}, Mithril~\cite{chaidos2021mithril}, and SNARK-based bridges such as zkBridge~\cite{xie2022zkbridge}, which rely on pairings~\cite{groth16} or on transparent hash-based proofs~\cite{bcs2016}. Lattice-based synchronized multi-signatures~\cite{fleischhacker2023chipmunk} and hash-based multi-signatures~\cite{drake2025hashsig} need synchronized or few-time keys, whereas compact certificates work with an unmodified standard scheme and arbitrary weights (\cref{sec:baselines}). To our knowledge, \cref{thm:qrom,thm:attack} give the first quantum analysis of compact certificates. Like optimistic rollups~\cite{kalodner2018arbitrum}, our dispute game is optimistic.
+
+\para{Leader election, BFT and the QROM.} Leader election based on verifiable random functions (VRFs)~\cite{gilad2017algorand,david2018praos} is not PQ unless the VRF is, and lattice VRFs remain costly~\cite{esgin2021lbvrf}; hash chains~\cite{QRL} and commit--reveal beacons are PQ alternatives. Grinding and long-range attacks on PoS are well known~\cite{kiayias2017ouroboros,gazi2018stakebleeding}. Tendermint~\cite{buchman2018tendermint}, a BFT protocol for partial synchrony~\cite{dwork1988consensus}, needs no cryptography beyond signatures for safety, which makes it a natural finality protocol for a PQ chain. In the QROM~\cite{boneh2011qrom}, the soundness error of Fiat--Shamir and of BCS-compiled interactive oracle proofs scales with $t^2\varepsilon$~\cite{don2019fs,chiesa2019qrom}; we instantiate this lifting for compact certificates and show that the factor $q^2$ is necessary.
+
+\para{Comparison.} \Cref{tab:related} compares PQ-Vault with these approaches: what each protects, what it needs from L1, which trust remains, and its costs and settlement time. The approaches are largely complementary. Protocol changes protect accounts natively but need forks; PQ smart accounts need no fork but pay for a PQ verification per operation; PQ-Vault needs no fork and amortizes verification, at the price of a committee assumption, a watcher, and a seven-day challenge period.
+
+\begin{table}[t]
+\centering
+\caption{PQ approaches for Ethereum. Costs as reported by the cited works or measured here (\cref{sec:eval}); ``draft'': EIP in draft status, costs may change. Setup costs other than those listed (wallet or contract deployment, client upgrades) are omitted. Times are to settlement or withdrawal; $^{\dagger}$inclusion in one block, with L1 finality about $13$ minutes later.}
+\label{tab:related}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.135\textwidth}>{\raggedright\arraybackslash}p{0.13\textwidth}>{\raggedright\arraybackslash}p{0.115\textwidth}>{\raggedright\arraybackslash}p{0.165\textwidth}>{\raggedright\arraybackslash}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.14\textwidth}@{}}
+\toprule
+Approach & Protects & L1 change & Remaining trust & Setup / recurring cost & Settlement\\
+\midrule
+PQ smart account (ZKNOX ML-DSA)~\cite{zknox_dilithium} & assets of that account & none & L1 (\cref{asm:l1}) & key upload once; $1.3$--$8.2\times10^6$ gas per operation (\cref{tab:gas}) & 1 block$^{\dagger}$\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+poqeth~\cite{kysil2025poqeth} & accounts using W-OTS$^+$, XMSS, SPHINCS$^+$ or MAYO & none & L1; naysayer mode: synchrony, one honest monitor & per signature $2.2\times10^5$--$1.2\times10^7$ gas on chain, $1.3$--$6.9\times10^5$ naysayer & 1 block$^{\dagger}$ / challenge window\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+EIP-8141 frames~\cite{eip8141} (draft) & accounts adopting a PQ verifier & hard fork & L1 & per transaction; leanSPHINCS verifier $23{,}500$ gas & 1 block$^{\dagger}$\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+EIP-8164 native keys~\cite{eip8164} (draft) & converted EOAs & hard fork & L1; migration signed with ECDSA & per transaction; ML-DSA-44 verification $50{,}000$ gas & 1 block$^{\dagger}$\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+EIP-8450 key registry~\cite{eip8450} (draft) & prepares PQ consensus keys & consensus-layer fork & BLS until the switch & $2{,}580$-byte registration per validator, $\le8$ per block & n/a\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+Jin et al.~\cite{jin2026correctable} & EOAs, incl.\ exposed ones with a BIP-39 seed & new transaction types, two forks & L1; STARK soundness and zero knowledge & enrollment $1.75\times10^5$ gas; seed proof $190$\,KB, $111$\,s to prove, $8.74\times10^6$ gas & fork dates; $29.4$ days for $4.45$M enrollments (simulated)\\
+\specialrule{0.3pt}{1.5pt}{1.5pt}
+Hash-based aggregation~\cite{drake2025hashsig} & consensus signatures & consensus-layer fork & STARK soundness & aggregation prover per slot; proving cost not reported in the cited work & n/a\\
+\midrule
+\textbf{PQ-Vault} & escrowed assets & none & L1; corrupt stake ${<}1/3$; one honest watcher & deposit $3.5\times10^4$; checkpoint ${\approx}4\times10^5$ shared; exit $1.0\times10^5$ gas; no key registration & $7$ days $+$ half a checkpoint interval (\cref{sec:e2e-eval})\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Preliminaries}\label{sec:prelim}
+
+\para{Notation.} $\lambda$ is the security parameter. $\Hash$ is a hash function with $h$-bit output (Keccak-256 or SHA3-256, with $h=256$; \cref{sec:rule} also considers $h=384$), modeled as a random oracle $\RO$ to which the adversary may make \emph{quantum} (superposition) queries~\cite{boneh2011qrom}. We write $q$ for the adversary's queries and $t\ge q$ for all queries in an experiment, including those of honest parties and verifiers. ML-DSA hashes internally with SHAKE256, whose padding differs from that of Keccak-256 and SHA3-256; we model it as an oracle independent of $\RO$. cSHAKE256 with a dedicated customization string, used for the commitments and seeds of \cref{sec:consensus}, is a third independent oracle. For weights $(w_i)$, $w(S)=\sum_{i\in S}w_i$. Stakes and weights are integers.
+
+\para{Signatures.} We use ML-DSA (FIPS~204~\cite{FIPS204}, formerly CRYSTALS-Dilithium~\cite{dilithium2018}), designed to be strongly unforgeable~\cite[Sec.~3.1]{FIPS204} under MLWE, MSIS and SelfTargetMSIS~\cite[Sec.~4]{dilithium2018}. Our proofs need only existential unforgeability (EUF-CMA), so they hold for hedged and for deterministic signing alike~\cite[Sec.~3.4]{FIPS204}. In the multi-user game with $K$ honest keys, all generated by the challenger, and adaptive corruptions, $\Adv^{\mathsf{uf}}_{K}$ denotes the advantage of forging for an uncorrupted key; $K$ counts every honest key generated in the experiment, and guessing the target key loses at most a factor $K$. Public-key/signature sizes are $1312/2420$, $1952/3309$ and $2592/4627$ bytes for ML-DSA-44/65/87.
+
+\para{Merkle trees.} Trees are domain-separated (prefix $0x00$ for leaves, $0x01$ for internal nodes), padded to $2^d$ leaves, and opened with \emph{compact multiproofs}, which contain the siblings of the minimal subtree spanning the opened set $P$ that are not in that subtree: at most $|P|(d-\lfloor\log_2|P|\rfloor+1)$ hashes, and far fewer for clustered positions, so we report measured sizes.
+
+\para{QROM tools.} Our QROM proofs use the database framework of Chiesa, Manohar and Spooner~\cite{chiesa2019qrom}, in which the oracle is simulated as a compressed oracle~\cite{zhandry2019record} and measured after the algorithm halts, yielding a \emph{database} $D$ of input--output pairs; the online supplement states the lemma we use (\cref{S:lem:extract}). $\mathsf{Col}$ denotes the event that $D$ contains two inputs with equal $h$-bit outputs.
+
+\para{Compact certificates~\cite{micali2020compact}.} Fix an attestor list $((pk_i,w_i))_{i<N}$ committed in a Merkle tree with root $\Ratt$, a message $M$, and a \emph{proven weight} $\Wp$. Let $S$ be the set of attestors that signed $M$, and let $\Ws=w(S)>\Wp$ be the \emph{signed weight}. The prover assigns to each $i\in S$ the interval $[L_i,L_i+w_i)$, with the $L_i$ accumulated over signers in index order. It commits to the leaves $(\sigma_i,L_i)$ in a tree with root $\Rsig$ and derives $\kr$ coins
+\begin{equation}\label{eq:coin}
+c_j=\RO(\textsc{dom}\,\|\,j\,\|\,\Rsig\,\|\,\Ratt\,\|\,\Ws\,\|\,\Wp\,\|\,N\,\|\,M)\bmod \Ws ,
+\end{equation}
+for $j\in[\kr]$, using the first 128 output bits. For each coin it reveals the leaf whose interval covers the coin, together with that attestor's leaf in $\Ratt$. The verifier checks every coin, interval, signature, and Merkle opening (\cref{alg:cert}). In the classical ROM, a prover that knows signatures of total weight at most $\Wp$ succeeds with probability at most $q(\Wp/\Ws)^{\kr}$, and~\cite{micali2020compact} accordingly sets $\kr=\lceil(\lambda+\log_2 q)/\log_2(\Ws/\Wp)\rceil$.
+
+\begin{algorithm}[t]
+\caption{Certificate verification $\mathsf{Vf}(\Ratt,M,\Wp,\cert)$. The verifier state holds $W$, the number $N$ of positions of the attestor list (zero-weight positions included), and $d=\lceil\log_2 N\rceil$; $\delta$, $\kappa_Q$ and the design query bound $q=2^{64}$ are fixed in \cref{sec:cert}. All quantities are integers, and leaves have fixed-length encodings. Comments mark checks that were missing from, or different in, the prototype of~\cite{NIROPoK2025}.}\label{alg:cert}
+\footnotesize
+\begin{algorithmic}[1]
+\State parse $\cert=(\Rsig,\Ws,\{(i,pk_i,w_i,\sigma_i,L_i)\}_{i\in P},\pi_{\mathsf{sig}},\pi_{\mathsf{att}})$
+\State \textbf{require} $(1+\delta)\Wp\le\Ws\le W$ \Comment{$W,N$ from state}
+\State $\kr\gets\lceil(\lambda+2\log_2 q+\kappa_Q)/\log_2(\Ws/\Wp)\rceil$ \Comment{QROM rule}
+\State \textbf{require} $P\subseteq[N]$, $1\le|P|\le\kr$ \Comment{query bound}
+\For{$i\in P$} \textbf{require} $w_i>0 \wedge L_i+w_i\le \Ws$ \Comment{interval}
+\EndFor
+\For{$j=0,\dots,\kr-1$}
+  \State $c_j\gets$ \cref{eq:coin} with a 128-bit reduction
+  \State \textbf{require} $\exists i\in P: L_i\le c_j<L_i+w_i$ \Comment{coverage}
+\EndFor
+\State \textbf{require} each $i\in P$ covers some $c_j$ \Comment{no unused reveal}
+\For{$i\in P$} \textbf{require} $\mldsa.\mathsf{Vf}(pk_i,M,\sigma_i)=1$
+\EndFor
+\State \textbf{require} $\pi_{\mathsf{sig}}$ opens $\{(\sigma_i,L_i)\}_{i\in P}$ at $P$ under $\Rsig$
+\State \textbf{require} $\pi_{\mathsf{att}}$ opens $\{(pk_i,w_i)\}_{i\in P}$ at $P$ under $\Ratt$
+\State \Return $1$
+\end{algorithmic}
+\end{algorithm}
+
+\section{System and Threat Model}\label{sec:model}
+
+\subsection{Entities, Permissions and Trust}\label{sec:entities}
+PQ-Vault involves seven kinds of entities, listed in \cref{tab:entities}. Users hold an L1 address $\mathit{Addr}_M$ with ECDSA keys $(sk_M,pk_M)$ and a PQ identity with ML-DSA keys $(sk_S,pk_S)$. Validators run the PQ sidechain $\mathcal S$ and form, for each epoch $e$, the committee that finalizes blocks and the attestor set that certifies the epoch's checkpoint. Relayers, watchers and aggregators are roles that need no registration: anyone may take them, and one party may hold several. The vault $\Vault$ is a contract on unmodified Ethereum. Besides Ethereum itself (\cref{asm:l1}), only two kinds of entities are trusted for safety, and only collectively: the validators of each epoch (corrupt stake below one third) and the watchers (at least one honest and online).
+
+\begin{table}[t]
+\centering
+\caption{Entities of PQ-Vault: functions, permissions, keys and trust. ``Safety'' trust is needed for custody (G1), ``liveness'' trust only for progress.}
+\label{tab:entities}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.11\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}@{}}
+\toprule
+Entity & Functions and permissions & Keys & Trust assumption\\
+\midrule
+User & deposits into $\Vault$; signs sidechain transfers and withdrawals with $sk_S$; calls $\mathsf{withdraw}$; may bind $\mathit{Addr}_M$ to $pk_S$ & ECDSA (L1 address), ML-DSA (sidechain) & none; protects its own $sk_S$\\
+Validator & registers stake and an ML-DSA key; proposes and votes on sidechain blocks; signs the checkpoint message $M_e$ under the honest-signing rule; reveals its epoch secret & ML-DSA & safety: corrupt stake ${<}1/3$ of every committee and attestor set; liveness: honest and online stake above $2/3$\\
+Aggregator (anyone) & collects signatures on $M_e$ and builds the compact certificate & none & none (output is verified)\\
+Relayer (anyone) & proposes checkpoints to $\Vault$ with bond $b_R$; answers challenges; posts records & L1 account & liveness only: some honest relayer exists\\
+Watcher (anyone) & checks every pending proposal; challenges records (bond $b_C$) or requests open-all (bond $b_O$); triggers timeouts & L1 account & safety: at least one honest watcher online, able to lock $b_O+b_C$ per pending proposal (\cref{asm:watcher})\\
+Vault $\Vault$ & escrows assets; checks proposals, disputes and withdrawal proofs; evaluates only Keccak and ML-DSA on the release path & none (contract) & executes as specified (\cref{asm:l1})\\
+Ethereum L1 & executes $\Vault$; includes transactions & BLS (consensus) & \cref{asm:l1}: integrity and bounded inclusion\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Adversary}
+The adversary $\mathcal{A}$ is a quantum polynomial-time (QPT) algorithm with the following powers. (i)~It recovers the secret key of any ECDSA or BLS public key it sees after Q-day $\tau_Q$. (ii)~It makes $q$ quantum queries to the random oracle $\RO$ ($q\le 2^{64}$ in concrete estimates). (iii)~It corrupts validators holding at most a fraction $f<1/3$ of every epoch's stake, \emph{mildly adaptively}: a corruption requested in epoch $x$ takes effect from epoch $x+3$, the validator staying honest and keeping its secrets until then. It may also suppress (by denial of service) at most $B$ honest proposers per slot, chosen after seeing the schedule. Offline honest validators count as corrupt in the leader-election analysis, whose bounds need corrupt plus offline stake below one third. Past-epoch validators may be corrupted after unbonding. Unbonding releases stake only $T_{\mathsf{fin}}$ after $\Vault$ finalized a checkpoint whose next attestor set excludes the validator (\cref{sec:opf}), so no retired key is in an attestor set the vault still accepts, even if checkpointing stalls. (iv)~It schedules sidechain messages, within the bound $\Delta_{\mathcal S}$ after an unknown global stabilization time (GST) for liveness, and arbitrarily for safety (partial synchrony~\cite{dwork1988consensus}). (v)~It submits arbitrary L1 transactions and orders the mempool, subject to \cref{asm:l1}.
+
+\subsection{Assumptions}
+
+\begin{assumption}[L1 integrity]\label{asm:l1}
+L1 executes contract code as specified, and any transaction submitted by an honest party is included within $\Delta_{\mathsf{inc}}$.
+\end{assumption}
+
+\begin{assumption}[PQ primitives]\label{asm:pq}
+ML-DSA (hedged or deterministic) is EUF-CMA secure against QPT adversaries, and $\Hash$ behaves as a quantum random oracle.
+\end{assumption}
+
+\begin{assumption}[Slow key recovery]\label{asm:slow}
+Recovering an ECDSA secret key from a public key takes longer than $\Delta_{\mathsf{inc}}$ (no \emph{fast} quantum attacker~\cite{stewart2018committing}).
+\end{assumption}
+
+\noindent \Cref{asm:slow} is needed only for transactions that \emph{expose} an ECDSA key: deposits, initial bindings, and transactions of relayers and watchers that use EOAs. Relayers and watchers that use PQ smart accounts do not need it. \Cref{sec:fast} relates it to the estimates of~\cite{babbush2026securing} and to measured inclusion delays.
+
+\begin{assumption}[One honest watcher]\label{asm:watcher}
+At least one honest watcher is online whenever a proposal is pending. Within $\Delta_{\mathsf{chk}}$ of a proposal's inclusion, or of the completion of an open-all posting, it obtains the certificate records or determines that they are unavailable, and evaluates $\mathsf{Local}$ on all of them (\cref{sec:opf}). It can lock, per pending proposal, one open-all bond $b_O$ and one challenge bond $b_C$, and submits $\mathsf{timeout}$ and $\mathsf{timeoutAll}$ once eligible.
+\end{assumption}
+
+\subsection{Security Goals and Non-Goals}\label{sec:goals}
+\para{G1 (custody safety).} The vault releases an asset only to a recipient authorized by its legitimate PQ owner, as recorded by the honest sidechain.
+\para{G2 (certificate soundness).} No accepted checkpoint certificate for $(\Ratt,M,\Wp)$ exists unless attestors of total weight greater than $\Wp-w(\text{corrupt})$ honestly signed $M$.
+\para{G3 (fair, steering-resistant leader election).} The adversary's leadership share and its probability of capturing a target slot are bounded explicitly in its stake fraction and $B$.
+\para{G4 (liveness).} After GST, an honest withdrawal is paid within bounded time, except with the small probability of \cref{cor:real}.
+
+\para{Privacy is not a goal.}\label{sec:privacy} PQ-Vault provides PQ \emph{authentication} of custody: integrity of balances and authorization of every transfer and withdrawal. It does not provide transaction confidentiality, anonymity or unlinkability, which are outside its scope. Concretely, on L1 everyone sees each deposit (depositor address, amount, PQ identity $\beta=\Hash(pk_S)$), each binding $\mathit{Addr}_M\mapsto\Hash(pk_S)$, each checkpoint header (roots and the next stake total, but no transactions), and each withdrawal (recipient and amount). Sidechain validators, and anyone who reads the sidechain, see every sidechain transaction in the clear: sender and recipient PQ identities, amounts, nonces, and the withdrawal recipients on L1. Deposits thus link an L1 address to a PQ identity, and withdrawals link it to L1 recipients. The roles of aggregators, relayers and watchers require only checkpoint data: the header, the signatures on $M_e$ and the records, which reveal which validators signed but nothing about users. Like anyone, they can also read the public L1 and sidechain data above. Privacy against quantum adversaries would need PQ confidential transactions on the sidechain, which can be layered on top of PQ-Vault's custody guarantees; we leave it to future work.
+
+\subsection{Why External PQ Layers Cannot Protect EOAs}
+
+\begin{proposition}[Custody impossibility]\label{prop:impossible}
+Let $\Pi$ be any protocol that does not modify L1 validity rules. Suppose that at some time $t\ge\tau_Q$ an asset $a$ is still spendable under the L1 predicate $\mathsf{ECDSA.Vf}(pk_M,\cdot)=1$ with $pk_M$ public. Then a QPT adversary can produce an L1-valid transaction spending $a$ that L1 cannot distinguish from one signed by the owner. Nothing produced by $\Pi$ can make this transaction invalid.
+\end{proposition}
+\begin{proof}
+$\mathcal{A}$ runs Shor's algorithm on $pk_M$ to obtain $sk_M$ and signs a transaction that transfers $a$. L1 validity depends only on the predicate and on the account state, and $sk_M$ produces exactly the signatures the owner would produce. Since $\Pi$ does not change L1 validity rules, no message, proof, or state of $\Pi$ can invalidate the transaction. Whether the adversary or the owner moves $a$ first is then decided by transaction ordering alone, which the protocol does not control.
+\end{proof}
+
+\begin{corollary}\label{cor:vault}
+Consider, on unmodified L1, an asset that must remain \emph{live}, i.e., movable by its owner, and \emph{safe} against $\mathcal{A}$ after $\tau_Q$. Every predicate that can release it after $\tau_Q$ must then rest on PQ assumptions and on \cref{asm:l1} alone. In particular, no ECDSA key whose public key is exposed may authorize its release, or change or redirect such a predicate without a PQ-authorized veto. On an account-based L1 this requires holding the asset under a contract predicate $\Phi$.
+\end{corollary}
+\begin{proof}
+An ECDSA key that can release the asset, directly or by changing the predicate without a veto, falls under \cref{prop:impossible} once its public key is exposed. An EOA is controlled by its ECDSA key, so only contract code can implement a different predicate.
+\end{proof}
+
+\noindent \Cref{prop:impossible} rules out designs in which validators ``check a PQ proof before including'' an L1 transaction, as the sidechain design of~\cite{myeprint} implicitly assumed. \Cref{cor:vault} does not cover addresses whose public key was never exposed (their first spend exposes it, \cref{asm:slow}), nor assets made permanently unspendable, which are safe but not live. PQ-Vault instantiates \cref{cor:vault}, as does a contract account verifying an ML-DSA or Falcon signature per operation~\cite{zknox_dilithium,zknox_falcon}, at $1.3$--$8.2\times10^{6}$ gas per operation (\cref{sec:breakeven}). An EOA delegating to such code (EIP-7702~\cite{eip7702}) stays ECDSA-controlled; one converted by EIP-8164~\cite{eip8164} does not, but needs a hard fork.
+
+\section{Design Rationale}\label{sec:rationale}
+
+\Cref{tab:alternatives} lists the alternatives we considered for each part of the architecture, why we did not choose them, and when they are preferable. Three principles guided the choices. First, every check on the release path must be PQ (\cref{cor:vault}), which excludes pairing-based compression and ECDSA-authorized changes. Second, the vault must run on today's EVM, so on-chain PQ verification per user or per signature should happen only in disputes. Third, every assumption other than L1 and the primitives should be one that a single honest party or a stake threshold can meet, as in established optimistic and BFT systems.
+
+\begin{table}[t]
+\centering
+\caption{Design choices and alternatives.}
+\label{tab:alternatives}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.14\textwidth}>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.27\textwidth}@{}}
+\toprule
+Decision & Alternative & Why not chosen & When preferable\\
+\midrule
+Custody & PQ smart account per user~\cite{zknox_dilithium} & one PQ verification per operation ($1.3$--$8.2\times10^6$ gas) & few, high-value operations; no committee wanted (\cref{sec:breakeven})\\
+& wait for L1 migration~\cite{eip8141,eip8164,jin2026correctable} & needs hard forks with uncertain timing & once deployed: native PQ accounts\\
+Checkpoint acceptance & verify the certificate on L1 & $1.8\times10^8$--$1.1\times10^9$ gas, above the transaction cap (\cref{tab:gas}) & never on today's EVM\\
+& Groth16 compression & not PQ (\cref{prop:snark}) & classical adversaries only\\
+& transparent (STARK) proof of verification & constant L1 cost, but a large prover for ML-DSA relations and no audited EVM verifier & as a future replacement of the dispute path\\
+Attestation & PQ multi- or aggregate signatures~\cite{fleischhacker2023chipmunk,drake2025hashsig} & synchronized keys or a SNARK prover & consensus-layer use with synchronized slots\\
+& ship all signatures & $208$\,MB at $2^{16}$ validators & very small committees (\cref{sec:baselines})\\
+Leader election & VRF~\cite{gilad2017algorand,david2018praos} & not PQ; lattice VRFs are costly~\cite{esgin2021lbvrf} & once efficient PQ VRFs exist (hidden leaders)\\
+& hash-chain PoS~\cite{QRL} & steerable, not Sybil-proof (\cref{prop:steer,cor:qrl}) & --\\
+Threshold & $\Wp=\lfloor 2W/3\rfloor$ & about $4\times$ the reveals at $85\%$ participation; fails under abstention (\cref{tab:thresh}) & when corrupt stake may exceed $1/3$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{PQ-Vault Design}\label{sec:design}
+
+In \cref{fig:arch}, value enters the vault on L1, moves on the PQ sidechain, and leaves only through withdrawals in a \emph{certified checkpoint}, accepted directly or optimistically (\cref{sec:opf}). After $\tau_Q$ the vault evaluates only Keccak and, on the dispute path, ML-DSA predicates. The ECDSA-authorized binding registry is off the release path (\cref{sec:binding}), so \cref{cor:vault} is met.
+
+\begin{figure}[t]
+\centering
+\resizebox{0.9\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize,
+  hd/.style={font=\footnotesize\bfseries},
+  box/.style={draw, rounded corners=2pt, align=left, text width=52mm, inner sep=2.5pt, minimum height=23mm, execute at begin node=\raggedright, fill=white},
+  small/.style={draw, rounded corners=2pt, align=center, text width=24mm, inner sep=2.5pt, minimum height=23mm},
+  lane/.style={draw, rounded corners=4pt, inner sep=5pt, gray},
+  badge/.style={circle, draw=white, line width=0.6pt, text=white, font=\scriptsize\bfseries, inner sep=0.6pt, minimum size=5.2mm},
+  num/.style={circle, draw, fill=white, font=\scriptsize\bfseries, inner sep=0.5pt, minimum size=3.8mm},
+  lab/.style={font=\scriptsize, fill=white, inner sep=1pt, align=center},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, blue!50!black},
+  rarr/.style={-{Stealth[length=2.2mm]}, thick, red!70!black},
+  darr/.style={-{Stealth[length=2.2mm]}, thick, dashed, gray!70!black}]
+\colorlet{cA}{blue!65!black}\colorlet{cB}{violet!75!black}\colorlet{cC}{green!45!black}\colorlet{cD}{orange!85!black}
+% ---------------- L1 lane
+\node[small, fill=red!6, draw=red!60!black, dashed] (user1) at (1.3,0) {\textbf{User EOA}\\ $(sk_M,pk_M)$, ECDSA\\[2pt] {\scriptsize\color{red!60!black}funds left here are\\ unprotectable after $\tau_Q$\\ (Prop.~\ref{prop:impossible})}};
+\node[box, fill=cA!5] (vault) at (6.05,0) {{\centering\textbf{PQ-Vault contract}\par}\vspace{1.5pt}\scriptsize
+$\triangleright$ escrow, released only by Keccak\,+\,ML-DSA (Cor.~\ref{cor:vault})\\
+$\triangleright$ time-anchored, PQ-vetoable binding (Prop.~\ref{S:prop:binding}; specified)\\
+$\triangleright$ quantum canary freezes ECDSA paths (specified)\\
+$\triangleright$ checkpoint log, $\Ratt$; withdraw through $\omega_e$: $1.0{\times}10^5$ gas};
+\node[box, fill=cD!6] (opf) at (12.0,0) {{\centering\textbf{Optimistic acceptance}\par}\vspace{1.5pt}\scriptsize
+$\triangleright$ propose\,+\,finalize: ${\approx}4{\times}10^5$ gas, chained\\
+$\triangleright$ dispute opens \emph{one} reveal: one ML-DSA check, key as calldata, $1.6$--$8.4{\times}10^6$ gas (Thm.~\ref{thm:opf})\\
+$\triangleright$ secure with one honest watcher; bonded open-all\\
+{\color{red!65!black}$\times$ Groth16 wrapper: Shor-breakable on L1 path (Prop.~\ref{prop:snark})}};
+\node[small, fill=gray!8, draw=gray!70, text width=27mm] (direct) at (17.05,0) {\textbf{Direct verification}\\ (baseline)\\[2pt] {\scriptsize $1.8{\times}10^8$--$1.1{\times}10^9$ gas, $0.8$\,MB calldata; exceeds the $2^{24}$ tx cap (EIP-7825)}};
+% ---------------- sidechain lane
+\node[small, fill=gray!8] (user2) at (1.3,-3.7) {\textbf{User PQ wallet}\\ $(sk_S,pk_S)$\\ ML-DSA\\[2pt] {\scriptsize signs transfers and withdrawal leaves}};
+\node[box, fill=cC!6] (qpos) at (6.05,-3.7) {{\centering\textbf{QPoS-S/BFT consensus}\par}\vspace{1.5pt}\scriptsize
+$\triangleright$ stake-weighted score = exponential race: stake-proportional and Sybil-invariant (Lem.~\ref{lem:race})\\
+$\triangleright$ runner-up rule of hash-chain PoS steers: gain $m\alpha/(1{+}(m{-}1)\alpha)$ (Prop.~\ref{prop:steer})\\
+$\triangleright$ fix: epoch seed from wide commit--reveal, random reveal order, fallback proposers (Cor.~\ref{cor:real})\\
+$\triangleright$ Tendermint-style rounds, ML-DSA votes (Prop.~\ref{prop:bft})};
+\node[box, fill=cB!5] (ccok) at (12.0,-3.7) {{\centering\textbf{Compact certificate}\par}\vspace{1.5pt}\scriptsize
+$\triangleright$ ML-DSA-44/65/87 or Falcon-512 attestors\\
+$\triangleright$ QROM bound $12t^2(\Wp/\Ws)^{\kr}$ (Thm.~\ref{thm:qrom}); Grover attack shows its $q^2$ factor is necessary (Thm.~\ref{thm:attack}); classical rule: ${\approx}60$ bits (Cor.~\ref{cor:loss})\\
+$\triangleright$ $\kr=\lceil(\lambda{+}2\log q{+}4)/\log\frac{\Ws}{\Wp}\rceil$\\
+$\triangleright$ $N{=}2^{16}$, ML-DSA-44: $0.81$\,MB, $256\times$ smaller than all sigs+keys, $22$\,ms};
+\node[small, fill=gray!8, text width=27mm] (roll) at (17.05,-3.7) {\textbf{Execution}\\ PQ accounts\\[2pt] {\scriptsize checkpoint $M_e$ commits to state, withdrawals root $\omega_e$, next set $\Ratt^{e+1}$}};
+\node[draw, rounded corners=2pt, fill=cD!12, align=center, font=\scriptsize, text width=27mm] (watch) at (17.05,-1.85) {\textbf{Watchers} (any party)\\ challenge within $T_{\mathsf{ch}}$};
+% badges
+\node[badge, fill=cA] at (vault.north east) {C1};
+\node[badge, fill=cD] at (opf.north east) {C4};
+\node[badge, fill=cC] at (qpos.north east) {C3};
+\node[badge, fill=cB] at (ccok.north east) {C2};
+% lanes
+\begin{scope}[on background layer]
+\node[lane, fit=(user1)(vault)(opf)(direct), label={[anchor=south west, hd]north west:Ethereum L1 (unmodified: no fork, no precompile)}] {};
+\node[lane, name=sclane, fit=(user2)(qpos)(ccok)(roll), label={[anchor=north west, hd]south west:PQ sidechain $\mathcal{S}$ (Keccak + ML-DSA only)}] {};
+\end{scope}
+% arrows
+\draw[rarr] (user1) -- node[num, above=3pt]{1} (vault);
+\draw[darr] ([xshift=-12mm]vault.south) -- node[num, left=2pt]{2} ([xshift=-12mm]qpos.north);
+\draw[arr] (user2) -- node[num, above=3pt]{3} (qpos);
+\draw[arr] (qpos) -- node[num, above=3pt]{4} (ccok);
+\draw[arr] (roll) -- node[lab, above=2pt]{$\omega_e$} (ccok);
+\draw[arr] (ccok.north) -- node[num, left=2pt]{5} (opf.south);
+\draw[arr] (opf) -- node[num, above=3pt]{6} (vault);
+\draw[arr, cD] (watch.west) -| ([xshift=14mm]opf.south);
+\draw[darr] (direct) -- node[lab, above=2pt]{vs.} (opf);
+% legend / composition strip
+\node[draw, rounded corners=2pt, fill=gray!4, align=left, font=\scriptsize, text width=188mm, inner sep=3pt, anchor=north west] (leg) at ([yshift=-6mm,xshift=1.5mm]sclane.south west) {%
+\textbf{Steps} \textcircled{1}--\textcircled{6} follow \cref{sec:flow}. \textbf{Arrows:} {\color{blue!50!black}solid blue}: PQ-authenticated \enspace {\color{red!70!black}red}: ECDSA, pre-$\tau_Q$ or vetoable \enspace {\color{gray!70!black}dashed}: observation or comparison. \enspace
+\textbf{Composition:} C1, C2 and C4 combine in Thm.~\ref{thm:e2e} (end-to-end custody), and C3 keeps leader election fair and live: after $\tau_Q$, escrowed funds move only by Keccak and ML-DSA checks plus one honest watcher.};
+\end{tikzpicture}}
+\caption{PQ-Vault architecture (QPoS-S: quantum-safe proof of stake). Badges C1--C4: contributions listed in \cref{sec:intro}; gas measured with Foundry (\cref{sec:eval}); grey: baseline avoided by C4. ``Specified'': analyzed but not implemented in the prototype.}
+\label{fig:arch}
+\end{figure}
+
+
+\subsection{Vault Contract}\label{sec:vault}
+
+\para{State.} $\Vault$ stores the escrowed balance; the latest finalized epoch $e^\ast$ and its checkpoint message $M_{e^\ast}$; the current attestor set, given by its commitment $\Ratt$, total stake $W$, proven weight $\Wp=\lfloor\theta W\rfloor$ (a deployment parameter; $\theta=1/3$ by default) and number of positions $N$; the finalized withdrawal roots; pending proposals with their dispute state; spent withdrawal nullifiers; and, optionally, the binding registry $\mathsf{Bind}[\mathit{Addr}_M]=\Hash(pk_S)$ (\cref{sec:binding}).
+
+\para{Checkpoint message.} A checkpoint header is $(e,h_e,\rho_e,\omega_e,\Ratt^{e+1},\beta_e,W^{e+1},N^{e+1})$: the epoch, block hash, state root, \emph{withdrawals root}, next attestor commitment, binding-operations root, next stake total and next attestor count. The vault computes the signed message itself,
+\[
+M_e=\Hash(\textsc{cp}\,\|\,\mathit{chainid}\,\|\,\Vault\,\|\,e\,\|\,M_{e-1}\,\|\,h_e\,\|\,\rho_e\,\|\,\omega_e\,\|\,\Ratt^{e+1}\,\|\,\beta_e\,\|\,W^{e+1}\,\|\,N^{e+1}),
+\]
+so a finalized $\omega_e$ and $\Ratt^{e+1}$ are exactly those signed.
+
+\para{Interface.} \Cref{tab:vaultapi} lists every function of the vault. Users deposit and withdraw; relayers propose (with bond $b_R$), respond, post records and finalize; watchers challenge (bond $b_C$), request open-all (bond $b_O$) and trigger timeouts. Every function can be called by anyone; none is restricted to a privileged account.
+
+\begin{table}[t]
+\centering
+\caption{Functions of the vault contract. Bonds: relayer $b_R$, coin challenge $b_C$, open-all $b_O$.}
+\label{tab:vaultapi}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\textwidth}>{\raggedright\arraybackslash}p{0.71\textwidth}@{}}
+\toprule
+Function & Effect\\
+\midrule
+$\mathsf{deposit}(\beta)$ & escrows the attached value for the PQ identity $\beta=\Hash(pk_S)$\\
+$\mathsf{propose}$ & takes a header, $(\Rsig,\Ws,\kr,C_{\cert})$ and bond $b_R$; requires $e=e^\ast+1$ and $\kr$ equal to \cref{eq:rule}; computes $M_e$ over $M_{e^\ast}$; snapshots $(\Ratt,W,\Wp,N)$\\
+$\mathsf{proposeAfter}(\mathit{parent},\dots)$ & the same for epoch $e+1$ on top of a \emph{pending} proposal for epoch $e$: $M_{e+1}$ is computed over the parent's $M_e$, and the snapshot is the attestor set named in the parent's header\\
+$\mathsf{challenge}(id,j)$ & opens a coin challenge on index $j$ with bond $b_C$, once per index, before the challenge deadline\\
+$\mathsf{respond}(id,r,\mathit{pkAddr})$ & answers it with the committed record; the key is a deployed key contract (\cref{sec:opf})\\
+$\mathsf{respondLazy}(id,r,\hat{pk})$ & the same with the expanded key as calldata, checked against $\eta_i$, verified with fixed gas\\
+$\mathsf{timeout}(id,j)$, $\mathsf{refundChallenge}(id,j)$ & reject after an unanswered response deadline; return $b_C$ of a challenge still open when the proposal was rejected\\
+$\mathsf{challengeAll}(id)$, $\mathsf{postRecords}$, $\mathsf{timeoutAll}$ & open-all request with bond $b_O$ (once per proposal), posting of all records, and rejection if the posting is incomplete at its deadline\\
+$\mathsf{refundAll}(id)$ & returns $b_O$ to the requester after a rejection by any path other than $\mathsf{timeoutAll}$\\
+$\mathsf{finalize}(id)$ & after the challenge deadline, with no dispute open: reverts while a chained proposal's parent epoch is not yet finalized; finalizes if the proposal extends the latest finalized checkpoint; marks it stale if another proposal for its epoch, or for its parent's, was finalized first\\
+$\mathsf{withdraw}$ & with a recipient, amount, nonce and Merkle path: pays a leaf of a finalized $\omega_e$ once\\
+$\mathsf{claim}()$ & pays bonds and rewards credited to the caller\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\para{Transitions.} A proposal is \emph{pending} from $\mathsf{propose}$ until it is finalized, rejected or stale. $\mathsf{finalize}$ succeeds under the conditions of \cref{sec:opf}. If the proposal's epoch is $e^\ast+1$ and its parent message equals $M_{e^\ast}$, it sets $e^\ast\gets e$, $M_{e^\ast}\gets M_e$, $\Ratt\gets\Ratt^{e+1}$, $W\gets W^{e+1}$, $\Wp\gets\lfloor\theta W^{e+1}\rfloor$ and $N\gets N^{e+1}$. Otherwise a competing proposal or its parent was finalized first, and the proposal becomes \emph{stale} with its bond refunded. Several proposals for the same epoch may be pending, and a rejected proposal's epoch can be proposed again.
+
+\para{Withdrawals.} $\mathsf{withdraw}$ pays $\mathit{amount}$ to $\mathit{recipient}$ if a Merkle path opens the leaf
+\[\xi=\Hash(0x00\,\|\,\Vault\,\|\,\mathit{chainid}\,\|\,\mathit{recipient}\,\|\,\mathit{amount}\,\|\,\mathit{nonce})\]
+at its index under a finalized $\omega_e$ and $\xi$ is unspent. It marks $\xi$ spent before transferring. Globally unique nonces make $\xi$ a nullifier, paid at most once. A withdrawal leaf is created only by a sidechain transaction signed with $sk_S$, so the chain of trust is $\Ratt^{1}$ (the attestor set of epoch~$1$, fixed at deployment) $\to$ certified checkpoints $\to$ $\omega_e$ $\to$ a withdrawal leaf $\to$ an ML-DSA signature; ECDSA is never consulted. Recipients should be fresh addresses or PQ smart accounts (\cref{prop:impossible}).
+
+\para{Chained proposals.} With only $\mathsf{propose}$, checkpoints are at least $T_{\mathsf{ch}}$ apart and a withdrawal waits up to $2T_{\mathsf{ch}}$. With $\mathsf{proposeAfter}$, checkpoints are proposed every epoch, their challenge windows overlap, and they finalize in order. A chained proposal stores its parent's message $M_{e-1}$ and the attestor set $(\Ratt^{e},W^{e},N^{e})$ named in the parent's header, and $\mathsf{proposeAfter}$ is accepted only while the parent is pending. Safety is unaffected, because a chained proposal can be finalized only once its parent is, and then its snapshot equals the vault's state (\cref{thm:e2e}).
+
+\para{Validator keys: lazy supply.} An attestor leaf on L1 holds $(\eta_i,w_i)$, where $\eta_i=\Hash(0x00\,\|\,\hat{pk}_i)$ commits to the \emph{expanded} ML-DSA key $\hat{pk}_i$ in the format of the ZKNOX verifier ($22.4$\,KB for ML-DSA-44), a deterministic function of the $1{,}312$-byte FIPS~204 key. No key is stored on L1. Only a dispute response supplies the expanded key, as calldata, and the vault checks it against $\eta_i$ before verifying the signature. The vault forwards a fixed amount of gas (a deployment parameter, $1.5\times10^7$ for the NIST verifier and $3\times10^6$ for the packed one) to the verifier, reverts if the caller supplies less, and treats a verifier that fails or reverts on the committed key as a failed signature check. Honest validators check $\eta_i$ against the registered FIPS~204 key before signing $\Ratt^{e+1}$, so an honest record's key always parses. The prototype also supports deploying each expanded key once as a contract whose code hash equals $\eta_i$ (\cref{sec:gas}).
+
+\subsection{Identity Binding and Quantum Canary (Specified, Not Implemented)}\label{sec:binding}
+The binding gives users with funds still in legacy EOAs a pre-registered PQ identity, which is useful if Ethereum later adopts a recovery fork~\cite{buterin2024emergency,jin2026correctable}. Such funds are not protected by PQ-Vault itself (\cref{prop:impossible}). The binding and the canary are specified and analyzed but not implemented in the prototype, and they are off the release path: deposits credit $\beta$ directly, and no theorem other than \cref{S:prop:binding} relies on them.
+
+\para{Summary.} A registry $\mathsf{Bind}$ maps a legacy address $\mathit{Addr}_M$ to $\Hash(pk_S)$. A first binding is set by a transaction from $\mathit{Addr}_M$; a later rebinding is delayed by $D$ and can be vetoed with the bound PQ key through a sidechain transaction carried into a checkpoint. A \emph{quantum canary}, a bounty on a nothing-up-my-sleeve secp256k1 address, makes the registry immutable once a valid ECDSA signature for that address appears on a fixed digest. The online supplement (\cref{S:sec:s-binding}) gives the mechanism, explains why we do not use a zero-knowledge binding, and proves that a binding set by its owner cannot be changed without the owner's PQ key, provided the owner is online once in every window of length $D-\Delta_{\mathsf{v}}$ (\cref{S:prop:binding}).
+
+\subsection{Sidechain Consensus: QPoS-S/BFT}\label{sec:bft}
+
+The sidechain combines QPoS-S (quantum-safe proof of stake), the steering-resistant stake-weighted proposer election analyzed in \cref{sec:consensus}, with a Tendermint-style BFT protocol~\cite{buchman2018tendermint} that finalizes every block. QPoS-S decides \emph{who proposes}; the BFT protocol decides \emph{what is final}. All signatures are ML-DSA. We call the combination QPoS-S/BFT.
+
+\para{Epochs, committees and registration.} Time is divided into epochs of $k$ slots, and each slot is one BFT \emph{height}. Validator $i$ has a unique $64$-bit identifier $\mathit{ID}_i$; epochs are $64$-bit numbers. A validator joins the committee of epoch $e$ with an ML-DSA-signed registration that fixes its stake $w_i$ and its key, and commits to a uniform secret $r_i\in\{0,1\}^{512}$ by $a_i=\Hash_{1536}(\textsc{commit}\,\|\,\mathit{ID}_i\,\|\,e\,\|\,r_i)$, with $\Hash_n$ the $n$-bit domain-separated cSHAKE256 defined below. Registrations for epoch $e$ must be final before the reveal window located in epoch $e-2$ (which determines the seed of epoch $e-1$) opens, so every committee is known more than one epoch in advance. The committee of epoch $e$ finalizes the heights of epoch $e$ and is the attestor set of checkpoint $e$; the header of checkpoint $e-1$ commits to it as $\Ratt^{e}$. At the first height of epoch $e$, the committee switches from that of epoch $e-1$ to that of epoch $e$. A validator leaving after epoch $e$ is unbonded only $T_{\mathsf{fin}}$ after the vault finalizes checkpoint $e$ (\cref{sec:model}).
+
+\para{Epoch seed.} Reveals for epoch $e$ are ordinary transactions in the last $\ell=\ell_0+L_t\ell_s$ heights of epoch $e-1$. The reveal \emph{order} is a stake-weighted random permutation: with
+\[\kappa_i=-\log_2 u\big(\Hash(\textsc{order}\,\|\,e\,\|\,\mathit{ID}_i\,\|\,\cS^{(e-1)})\big)/w_i,\]
+rank~$1$ goes to the smallest $\kappa_i$ ($u$ is defined below). The $L_t$ best-ranked identities form the \emph{tail} and reveal last, in reverse rank order, each in its own sub-window of $\ell_s$ heights; all others reveal in a common first phase of $\ell_0$ heights. A reveal is valid only if it opens $a_i$ and is included in its owner's phase or sub-window, and honest validators broadcast $r_i$ only when that starts. QPoS-S uses $L_t=25$ and $\ell_s=\ell_0=52$, so $\ell=1{,}352$, and $k\ge2{,}000$. The reveal list $X$, encoding the revealed $(\mathit{ID}_i,r_i)$ as fixed-length fields in increasing identifier order, determines the seed
+\begin{equation}\label{eq:schedule}
+\cS^{(e)}=\Hash_{512}(\textsc{seed}\,\|\,e\,\|\,X).
+\end{equation}
+
+\para{Further details.} The online supplement (\cref{S:sec:s-bftdet}) specifies the hash functions $\Hash_n$, the timing of reveals, the handling of missing reveals and the sizes of commitments, secrets and seeds.
+
+\para{Proposer ranking.} In height (slot) $j\in\{1,\dots,k\}$ of epoch $e$, validator $i$'s score is
+\begin{equation}\label{eq:score}
+s_{i,j}=\frac{-\log_2 u\big(\Hash(\textsc{score}\,\|\,e\,\|\,j\,\|\,\mathit{ID}_i\,\|\,\cS^{(e)})\big)}{w_i},
+\end{equation}
+with $u(x)=(\mathrm{int}(x)+1)/2^{h}$. Sorting the scores (ties: smaller identifier) gives the height's \emph{ranking}, computable by everyone once the seed is final. Unlike~\cite{QRL,myeprint,NIROPoK2025}, the seed \emph{does not depend on who proposed earlier blocks}; \cref{sec:consensus} shows why this matters.
+
+\para{BFT rounds.} Height $j$ runs Tendermint rounds $r=0,1,\dots$ with the usual three steps and locking rules~\cite{buchman2018tendermint}. Round $r$ is proposed by the identity at rank $(r\bmod n_e)+1$ of the height's ranking ($n_e$ committee identities, so the ranking is reused cyclically); ranks $2,\dots,L+1$ are the \emph{fallback proposers} of \cref{sec:consensus}, with $L=3$. The proposer broadcasts an ML-DSA-signed block; every validator broadcasts an ML-DSA-signed \textsc{prevote} for it if it arrived valid before the propose timeout $T_{\mathsf{p}}+rT_\Delta$ (else for nil), and a \textsc{precommit} for it after prevotes of more than $2/3$ of the stake for it within $T_{\mathsf{pv}}+rT_\Delta$ (else for nil); without a commit after $T_{\mathsf{pc}}+rT_\Delta$, it moves to round $r+1$. A validator commits the block on precommits of more than $2/3$ of the stake, which form the block's commit certificate. A height lasts at least $\Delta_{\mathcal S}$ before its block is proposed, and an honest proposer includes every pending transaction, including reveals, received before it proposes. The fallback changes who proposes, never the seed, so it opens no steering channel. Because a height starts only after the previous one is committed, every block of the reveal window is final before the next height begins; this is the single-slot finality that \cref{lem:incl} uses, with slots counted in heights. Our evaluation uses $4$-second slots, $T_{\mathsf{p}}=1.5$\,s, $T_{\mathsf{pv}}=T_{\mathsf{pc}}=0.5$\,s and $T_\Delta=0.5$\,s (\cref{sec:sidechain-eval}).
+
+\para{Checkpoint generation.} When the last height of epoch $e$ is committed, each validator of committee $e$ computes the checkpoint header from the committed state and the message $M_e$ over the previous checkpoint message $M_{e-1}$ (\cref{sec:vault}), and signs $M_e$ under the \emph{honest-signing rule}. An honest validator signs $M_e$ only if: (i)~the prefix it commits to is committed and extends the chain certified by $M_{e-1}$; (ii)~every state transition is valid under the execution rules, which credit each final deposit event once, debit a withdrawal's amount from its owner's balance, and accept a transfer or withdrawal only with a valid ML-DSA signature of the owner's $sk_S$ on the full operation; (iii)~$\omega_e$ contains exactly the leaves of the withdrawals executed in epoch $e$, each with a fresh $\mathit{nonce}$; and (iv)~$\Ratt^{e+1}$ lists the committee of epoch $e+1$ with their stakes, each at one position, with a key hash $\eta_i$ that the validator has recomputed from the registered FIPS~204 key. The signatures are broadcast and included in the next blocks, so any party can aggregate them into a certificate (\cref{alg:cert}) once the signed weight reaches $(1+\delta)\Wp$, and any relayer can propose it, chained to the pending proposal of epoch $e-1$. With $\Wp=\lfloor W/3\rfloor$ and $f<1/3$, a sound certificate implies that at least one honest validator signed $M_e$, hence that $M_e$ satisfies the rule.
+
+\begin{proposition}[QPoS-S/BFT]\label{prop:bft}
+Assume \cref{asm:pq}, which serves as the vote-authentication assumption, that validators follow the Tendermint voting and locking rules above, and that the corrupt stake of every committee is below one third of its stake.
+(a)~\emph{Safety.} Without any timing assumption, two honest validators commit different blocks at the same height, or consider conflicting checkpoints of the same epoch final, only if the adversary forges an ML-DSA signature of an honest validator. Hence $\Pr[\mathsf{Fin}]\le\Adv^{\mathsf{uf}}_{N_{\mathsf{tot}}}$ in \cref{thm:e2e}.
+(b)~\emph{Liveness.} Assume also that corrupt plus offline stake is below one third of the committee's stake, and two properties that Tendermint establishes after GST~\cite{buchman2018tendermint}: honest validators enter each round within $\Delta_{\mathcal S}$ of each other (round synchronization, from its round-skip rule and growing timeouts), and an honest proposer proposes its valid value, which every honest validator's lock permits it to prevote. After GST, with messages delivered within $\Delta_{\mathcal S}$ and timeouts of round $r_0$ large enough for one exchange of proposal, prevotes and precommits, height $j$ commits in the first round $r\ge r_0$ whose proposer is honest, online and not suppressed. Under each candidate table of \cref{sec:consensus}, where $B$ is the adversary's denial-of-service budget per height and $\alpha_B$ (defined there) bounds the probability that a rank is adversarial or offline, the first $B+x$ ranks contain no such proposer with probability at most $\binom{B+x}{x}\alpha_B^{x}$.
+\end{proposition}
+\begin{proof}[Proof sketch]
+(a)~Within one round, two commit quorums of more than $2/3$ of the stake intersect in an honest validator, which precommits once per round; across rounds, Tendermint's locking rules prevent a second quorum from forming. Each step needs only that every counted vote was cast by its signer, so a violation yields an ML-DSA forgery against an honest key. (b)~Under the two Tendermint properties, the first round with an honest, online, unsuppressed proposer commits; the probability that the first $B+x$ ranks contain none follows from the exponential race by the chain rule and a union bound. The full proof is in \cref{S:sec:s-bft} of the online supplement.
+\end{proof}
+
+\para{Trust in the attestor set.} The vault checks that a checkpoint is certified, not that it is valid: over a third of the attestor stake could certify an arbitrary $M_e$, whereas $\Wp=2W/3$ would require more than two thirds, at about $4\times$ the reveals and $2.8\times$ the certificate size at $85\%$ participation, and fails under abstention (\cref{tab:thresh}). Custody safety therefore rests on corrupt stake staying below one third of every accepted attestor set (\cref{sec:model}). Comparing the cost of corrupting a third of the stake with the escrow is only an economic motivation for this assumption, since it would need assumptions on utilities, bribery and enforceability; \cref{sec:slashing} discusses what evidence the vault could check.
+
+
+\subsection{End-to-End Flow}\label{sec:flow}
+In the six steps of \cref{fig:arch}, (1)~a user deposits into $\Vault$; (2)~after L1 finality, validators credit $\Hash(pk_S)$; (3)~the user makes PQ-signed transfers on $\mathcal S$; (4)~an $sk_S$-signed withdrawal creates a leaf in $\omega_e$; (5)~at the end of the epoch, validators sign $M_e$, an aggregator builds the certificate, and a relayer proposes it, chained to the previous proposal, which is finalized after $T_{\mathsf{ch}}$; and (6)~anyone calls $\mathsf{withdraw}$ with the leaf's Merkle proof. Without disputes, a user waits $T_{\mathsf{ch}}$ plus on average half an epoch, plus seconds to minutes (\cref{sec:e2e-eval}). With disputes, a proposal becomes eligible for finalization at most $T_{\mathsf{fin}}$ after its inclusion, and is finalized by $T_{\mathsf{fin}}+\Delta_{\mathsf{inc}}$ if an honest party then submits $\mathsf{finalize}$ (\cref{thm:opf}); these are conditional eligibility bounds, not payment guarantees. A chained checkpoint also waits for its parent, but an honest parent was proposed earlier and is eligible no later. In the worst case, a withdrawal waits the epoch length plus certification plus $T_{\mathsf{fin}}+3\Delta_{\mathsf{inc}}$ (used in \cref{S:prop:binding}).
+
+\section{Compact Certificates Against Quantum Provers}\label{sec:cert}
+
+\subsection{Security Game}
+\begin{definition}[$\mathsf{CERT\text{-}FORGE}$]\label{def:game}
+The challenger generates ML-DSA key pairs for honest attestors on request, at most $K$ in total. The adversary $\mathcal A$ fixes an attestor list $((pk_i,w_i))_{i<N}$ with integer weights, adaptively and possibly after signing queries. Each position carries either the key of one honest attestor (at most one position per honest key) or a key \emph{registered} by $\mathcal A$; registered positions are corrupt. The challenger commits to the list with root $\Ratt$, and $W=\sum_iw_i$. $\mathcal A$ may corrupt honest attestors and then receives their secret keys; $C$ is the set of positions that are registered or corrupted when $\mathcal A$ halts. At any time, $\mathcal A$ may ask an uncorrupted honest attestor $i$ to sign a message of its choice; $Q_i$ is the set of messages $i$ signed. This models honest validators signing the checkpoints they consider final, whenever they do so. $\mathcal A$ makes $q$ quantum queries to $\RO$ and outputs $(M^\ast,\cert^\ast)$. It wins if $\mathsf{Vf}(\Ratt,M^\ast,\Wp,\cert^\ast)=1$ and
+\[w\big(C\cup S_{M^\ast}\big)\le \Wp,\qquad S_{M^\ast}=\{i\notin C: M^\ast\in Q_i\}.\]
+\end{definition}
+
+Winning means that the certificate claims more support than exists; the corrupt/honest split exists only in the analysis. If $w(C)\le\Wp$, an accepted certificate that does not win implies that at least one honest attestor signed $M^\ast$. $\Wp=\lfloor W/3\rfloor$ meets this for every $f<1/3$.
+
+\subsection{QROM Soundness}
+For a claimed signed weight $\Ws>\Wp$ and $\kr$ reveals, define the per-commitment soundness error
+\begin{equation}\label{eq:eps}
+\varepsilon(\Ws)=\Big(\frac{\Wp}{\Ws}+\frac{\Ws}{2^{128}}\Big)^{\kr(\Ws)}.
+\end{equation}
+The additive term accounts for the 128-bit modular reduction in \cref{eq:coin}: for any set $B\subseteq[\Ws]$, at most $|B|\lceil2^{128}/\Ws\rceil$ of the $2^{128}$ values reduce into $B$. The verifier takes $W$ and $N$ from its own state and accepts only $(1+\delta)\Wp\le\Ws\le W$ (\cref{alg:cert}), which bounds $\kr$ and makes the additive term negligible; the game fixes $W\le W_{\max}=2^{64}-1$ (stakes are 64-bit integers) and $\Wp$. Let $\varepsilon^\ast=\max\varepsilon(\Ws)$ over this range.
+
+\begin{theorem}[QROM soundness of compact certificates]\label{thm:qrom}
+Let $d=\lceil\log_2N\rceil$, let $q_V=\kr(2d+3)$ with $\kr=\kr((1+\delta)\Wp)$, let $t=q+q_V+2^{d+1}$, and let $h$ be the smallest output width of the oracles and trees involved. For every adversary making $q$ quantum queries to $\RO$ and any number of signing queries,
+\[
+\Adv^{\mathsf{CERT\text{-}FORGE}}_{\mathcal A}\le 12t^2\varepsilon^\ast+\frac{48t^3+2q_V}{2^{h}}+2\Adv^{\mathsf{uf}}_{K}.
+\]
+\end{theorem}
+
+\noindent The certificate is the BCS transformation~\cite{bcs2016} of a one-round public-coin IOP whose prover commits to the leaf vector and whose verifier draws the $\kr$ coins, and the proof follows the analysis of~\cite[Sec.~2.9]{chiesa2019qrom}. Two features need care. The verifier's predicate involves signatures, which $\mathcal A$ obtains adaptively; and \cref{eq:coin} derives each coin from a separate query.
+
+\begin{proof}[Proof sketch]
+We replace the coin oracle by one oracle with $h\kr$-bit outputs per commitment and work in the compressed-oracle database framework (\cref{S:lem:extract}). Outside the collision event, a winning certificate requires the final database to contain a commitment whose coins all fall into committed leaves of insufficient weight; each query changes the probability of such an entry only slightly, which gives the $12t^2\varepsilon^\ast$ term after $t$ queries. The collision term covers the Merkle structures, and the forgery term covers reveals of honest attestors. The full proof is in \cref{S:sec:s-cert} of the online supplement.
+\end{proof}
+
+\noindent The proof needs no entropy property of honest signatures and no statement about \emph{when} a leaf was committed: a valid leaf at an honest position is either charged to $S_{M^\ast}$ or is a forgery extracted after $\mathcal A$ halts. Registered keys, including copies of honest keys, lie in $C$. Quantifying over all coin entries covers the adaptive choice of $\Ws$, $M^\ast$ and commitment. With $\Wp\ge W/4$, $(1+\delta)\Wp\le\Ws\le W<2^{64}$ (stakes are 64-bit integers in the contract) and $\delta=0.1$, we have $\kr<2^{11}$ and $\Ws^2/(\Wp2^{128})<2^{-62}$, so the reduction term changes $\varepsilon(\Ws)$ by a factor of at most $1+2^{-51}$.
+
+\subsection{The Quadratic Dependence on \texorpdfstring{$q$}{q} Is Necessary}
+
+\begin{theorem}[Quantum grinding attack]\label{thm:attack}
+Let $d=\lceil\log_2 N\rceil$ and $c_{\mathsf{ev}}=d+1+\kr$. Suppose the adversary corrupts $C$ with $a=w(C)\le\Wp$, receives no honest signatures, and some position outside $C$ or some padding position exists. Fix any $\Ws$ with $(1+\delta)\Wp\le\Ws\le W$, let $\beta=|\{y<2^{128}: y\bmod\Ws<a\}|/2^{128}$ and $\varepsilon_C=\beta^{\kr}$; then $\varepsilon_C\ge(a/\Ws)^{\kr}$. If $q\ge 2^{d+1}+c_{\mathsf{ev}}$, there is a quantum adversary making at most $q$ queries that wins $\mathsf{CERT\text{-}FORGE}$ with probability at least
+\[
+\frac{4}{\pi^2}(2T_G+1)^2\varepsilon_C\Big[1-(2T_G+1)^2\big(\varepsilon_C+(d+2)2^{-h}\big)\Big],
+\]
+where $T_G=\lfloor(q-2^{d+1}-c_{\mathsf{ev}})/(2c_{\mathsf{ev}})\rfloor$.
+\end{theorem}
+\begin{proof}[Proof sketch]
+The adversary signs with every corrupted key, packs the intervals into $[0,a)$ and grinds an $h$-bit salt in one tree leaf; a salt is marked if all $\kr$ coins fall below $a$, which holds for a fraction of at least $\varepsilon_C$ of the salts. Grover search over the salts with $T_G$ iterations finds a marked salt with the stated probability. The full proof is in \cref{S:sec:s-cert} of the online supplement.
+\end{proof}
+
+\begin{corollary}[Classical parameters are insufficient]\label{cor:loss}
+Consider the classical rule $\kr^{\mathsf{cl}}=\lceil(\lambda+\log_2 q)/\log_2(\Ws/\Wp)\rceil$ and $w(C)=\Wp$. The grinding term of \cref{thm:qrom} then guarantees only about $\lambda-\log_2 q-\log_2 12$ bits, and the attack of \cref{thm:attack} succeeds with probability about $(4/\pi^2)\,q^2(\Wp/\Ws)^{\kr}/c_{\mathsf{ev}}^2$. For $\lambda=128$, $q=2^{64}$, $d=16$, $\Ws/\Wp=2.55$ and $\kr=143$, the guarantee is $61.5$ bits ($60.4$ before rounding $\kr$ up) and the attack succeeds with probability $2^{-81.1}$. Both are far from the intended $2^{-128}$.
+\end{corollary}
+\begin{proof}[Proof sketch]
+Insert the classical rule $(\Wp/\Ws)^{\kr^{\mathsf{cl}}}\le2^{-(\lambda+\log_2q)}$ into the grinding term of \cref{thm:qrom} with $t\approx q$, and into \cref{thm:attack} with $w(C)=\Wp$ and $T_G\approx q/(2c_{\mathsf{ev}})$. The full proof is in \cref{S:sec:s-cert} of the online supplement.
+\end{proof}
+
+\noindent The upper bound and the attack differ by a factor of about $3\pi^2c_{\mathsf{ev}}^2$ ($2^{19.5}$ at these parameters), which is independent of $q$, so the quadratic dependence on $q$ is unavoidable. The attack needs corrupt weight close to $\Wp$: at $\Ws=0.85W$ with $w(C)=0.30W$ it reaches only $2^{-102.8}$. Depth limits~\cite{nistcfp2016} reduce Grover's gain in practice, so our rule is conservative. For the grinding term, the best attack's success probability in the example of \cref{cor:loss} thus lies between $2^{-81.1}$ and $2^{-61.5}$; only the factor $3\pi^2c_{\mathsf{ev}}^2$ remains open. The attack is a query-model statement.
+
+Deployed classical parameters, such as those of Algorand state proofs~\cite{algorand_stateproofs}, are discussed in the online supplement (\cref{S:sec:s-cert}).
+
+\subsection{Parameter Rule and Security Budget}\label{sec:rule}
+Write $\kappa_Q=\lceil\log_2 12\rceil=4$. Requiring $12t^2\varepsilon^\ast\le 2^{-\lambda}$ in \cref{thm:qrom}, with $t\le q(1+2^{-20})$ for $q=2^{64}$, gives the reveal rule
+\begin{equation}\label{eq:rule}
+\kr^{\mathsf{Q}}=\Big\lceil\frac{\lambda+2\log_2 q+\kappa_Q}{\log_2(\Ws/\Wp)}\Big\rceil ,
+\end{equation}
+since $12(1+2^{-20})^2(1+2^{-51})<16$ for $\Wp\ge W/4$. It controls only the \emph{grinding} term. For an arbitrary total query budget $T$ and a per-epoch grinding budget $\eta_g$, the exact sufficient rule is
+\[
+\kr(\Ws)\ge\Big\lceil\frac{\log_2(12T^2/\eta_g)}{-\log_2(\Wp/\Ws+\Ws/2^{128})}\Big\rceil ,
+\]
+which \cref{eq:rule} implies for $\eta_g=2^{-\lambda}$ in the regime $T\le q(1+2^{-20})$ and $\Wp\ge W/4$. $T$ counts all queries to the hash oracle on the L1 path: coins, certificate trees, $C_{\cert}$, checkpoint headers, withdrawal trees and key hashes. Scores and order keys use domain-separated inputs, which we model as independent oracles.
+
+The other terms need separate budgets. The commitment term has the form of the generic collision bound~\cite{bht1998}; it is an upper bound, and we know no attack that reaches it. In it, $h$ is the \emph{smallest} output width of every hash on the L1 path, because $\mathsf{Col}$ ranges over all of them : certificate trees, $C_{\cert}$, the checkpoint message $M_e$, the withdrawal tree, and the key hash $\eta_i$ that binds an attestor leaf to its key (\cref{thm:opf}). \Cref{tab:budget} combines all terms of \cref{thm:e2e} for the deployed Keccak-256 vault and for a 384-bit variant in which \emph{all} of these hashes have 384-bit outputs (on L1, two domain-separated Keccak-256 calls, $\Hash_{384}(x)=\mathrm{Keccak}(0x02\|x)\,\|\,\mathrm{Keccak}(0x03\|x)_{[0,128)}$, modeled as one random oracle). The key hash can be widened only with lazy key supply, because a key deployed as a contract is bound by \texttt{EXTCODEHASH}, whose output is fixed at 256 bits; with that mode, $h=256$ and the commitment term stays at the 256-bit value even if the trees are widened. \Cref{sec:h384-eval,sec:gas} measure the cost of widening.
+
+\begin{table}[t]
+\centering
+\caption{Security budget of \cref{thm:e2e} in the query model, for $T\le 2^{64}(1+2^{-20})$ total queries (honest and verification queries included), per checkpoint and over $E=2^{20}$ epochs. Values are $-\log_2$ of upper bounds. In the 384-bit column every hash on the L1 path, including the key hash $\eta_i$, has a 384-bit output.}
+\label{tab:budget}
+\scriptsize
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Term & \makecell{256-bit\\(deployed)} & \makecell{384-bit\\(lazy keys)}\\
+\midrule
+Grinding, one checkpoint $12T^2\varepsilon^\ast$, \cref{eq:rule} with $\lambda=128$ & $128$ & $128$\\
+Grinding, lifetime $E\cdot12T^2\varepsilon^\ast$, \cref{eq:rule} with $\lambda=128$ & $108$ & $108$\\
+Grinding, lifetime, rule with $\lambda+\log_2E=148$ ($\kr=208$ at $2.55$) & $128$ & $128$\\
+Commitments, one checkpoint $(60T^3+2q_V+2q_C)/2^h$ & $58.1$ & $186.1$\\
+Commitments, lifetime $E(60T^3+2q_V+2q_C)/2^h$ & $38.1$ & $166.1$\\
+Signatures $2E\Adv^{\mathsf{uf}}_{N_{\mathsf{tot}}}+\Adv^{\mathsf{uf}}_U$ & \multicolumn{2}{c}{ML-DSA assumption}\\
+Finality $\Pr[\mathsf{Fin}]$ & \multicolumn{2}{c}{ML-DSA assumption (\cref{prop:bft})}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The scope of the reveal rule is therefore the grinding term: it gives $128$ bits per checkpoint and, with $\lambda+\log_2E$, over the lifetime. With 256-bit hashes, the whole bound is limited by the commitment term to about $58$ bits per checkpoint and $38$ bits over $2^{20}$ epochs in the query model; this term is shared by every Keccak-256 Merkle structure on Ethereum, and generic collision search is no cheaper than $2^{128}$ classical work in realistic cost models~\cite{bernstein2009collisions}. A lifetime target of $2^{-128}$ for every term requires 384-bit hashes, lazy keys and the rule with $\lambda+\log_2E$; our prototype implements the 256-bit vault and measures the 384-bit components (\cref{sec:gas}).
+
+With $\lambda=128$ and $q=2^{64}$, the rule increases $\kr$ by a factor of $260/192=1.35$ over the classical rule; because certificate size grows with the number of \emph{distinct} reveals, the measured size overhead is smaller (\cref{sec:eval}). \Cref{tab:kr} lists $\kr$ for typical ratios. With $\Wp=\lfloor W/3\rfloor$ and $85\%$ participation, $\Ws/\Wp=2.55$, whereas certifying a two-thirds threshold ($\Ws/\Wp=1.28$) multiplies the cost by almost $4$. This is why we certify finality, which needs only $\Wp=\lfloor W/3\rfloor$ under $f<1/3$, rather than a supermajority vote.
+
+\begin{table}[t]
+\centering
+\caption{Reveal count $\kr$ for $\lambda=128$ and $\log_2 q=64$.}
+\label{tab:kr}
+\scriptsize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+$\Ws/\Wp$ & 1.25 & 1.5 & 2 & 2.55 & 3 & 4\\
+\midrule
+classical~\cite{micali2020compact} & 597 & 329 & 192 & 143 & 122 & 96\\
+QROM, \cref{eq:rule} ($\kappa_Q{=}4$) & 808 & 445 & 260 & 193 & 165 & 130\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Implementation pitfalls.}\label{sec:impl} Three omissions in the prototype of~\cite{myeprint} would each break soundness; the online supplement (\cref{S:sec:s-cert}) lists them and the checks that \cref{alg:cert} adds against them.
+
+\section{Leader Election: Fairness and Steering}\label{sec:consensus}
+
+Total stake is $1$; the adversary holds stake $\alpha$ (possibly split across identities, including offline honest validators). We analyze an \emph{ideal experiment} with independent uniform scores and prove that the QPoS-S seed of \cref{sec:design} realizes it against quantum adversaries.
+
+\subsection{Stake-Weighted Scores Form an Exponential Race}
+
+\begin{lemma}[Exponential race]\label{lem:race}
+Let $U_1,\dots,U_n$ be independent and uniform on $(0,1]$, and let $s_i=-\log_2 U_i/w_i$. Then the $s_i$ are independent, $s_i\sim\mathrm{Exp}(w_i\ln 2)$, so (i)~$\Pr[i\text{ has the lowest score}]=w_i/W$, and (ii)~splitting stake $w$ into identities $w',w''$ with $w'+w''=w$ leaves the coalition's winning probability unchanged (Sybil invariance). With $h$-bit values $u_i=\lceil U_i2^h\rceil/2^h$ and ties broken by the smaller identity, the winner differs from the continuous winner with probability at most $N(N-1)2^{-h}$.
+\end{lemma}
+\begin{proof}
+If $U$ is uniform on $(0,1]$, then $-\ln U\sim\mathrm{Exp}(1)$ and hence $-\log_2 U/w_i\sim\mathrm{Exp}(w_i\ln 2)$. For independent exponentials with rates $r_i$, the minimum is attained at $i$ with probability $r_i/\sum_l r_l$, which gives (i); the minimum of $\mathrm{Exp}(r')$ and $\mathrm{Exp}(r'')$ is $\mathrm{Exp}(r'+r'')$, which gives (ii). For the discretization, if the continuous winner $i$ loses to $j$ after rounding, then $U_j<U_i^{w_j/w_i}\le u_i^{w_j/w_i}\le u_j<U_j+2^{-h}$. So $U_j$ lies in an interval of length $2^{-h}$ below $U_i^{w_j/w_i}$, which has probability at most $2^{-h}$ for each of the $N(N-1)$ ordered pairs.
+\end{proof}
+
+\noindent\Cref{lem:race} is the weighted-sampling identity of~\cite{efraimidis2006} applied to the score of~\cite{QRL}. It is a statement about \emph{unselected} uniforms. If a party picks one of several inputs after seeing the oracle's outputs, the selected output is not uniform: keeping the larger of two independent uniforms gives a value with CDF $u^2$, although both inputs were distinct.
+
+\subsection{Steering Through Proposer-Dependent Seeds}
+In the hash-chain protocol of~\cite{QRL} and in the sidechain design of~\cite{myeprint}, each validator's score is computed from its own secret hash-chain value, so scores are private until their owners propose, and the seed is updated as
+\[\cS_{j+1}=\Hash(\cS_j\,\|\,\text{reveal of the \emph{actual} proposer of }j),\]
+and a skipped leader is replaced by the runner-up. A coalition can then influence $\cS_{j+1}$. If it leads slot $j$, it can publish its own block or skip and let the runner-up publish. If it holds the top $L$ positions, it can make any of $L+1$ proposers publish. Because the adversary knows its own future chain values, it can compute its \emph{own} best score in the next slot for each candidate seed. Honest scores remain unpredictable.
+
+\begin{proposition}[$m$-way steering]\label{prop:steer}
+Suppose that, before slot $T$, the adversary can choose $\cS_T$ among $m$ candidates; that under each candidate its own best score is a fresh $\mathrm{Exp}(\alpha)$ variable (rates in units of $\ln 2$), independent across candidates, while the honest best score is $\mathrm{Exp}(1-\alpha)$ and unobserved. Picking the candidate that minimizes its own best score is optimal and leads slot $T$ with probability $p_m(\alpha)=m\alpha/(1+(m-1)\alpha)$.
+\end{proposition}
+\begin{proof}
+For a fixed candidate with adversarial best score $X=x$, the adversary wins with probability $p=e^{-(1-\alpha)x}$, which decreases in $x$; minimizing $x$ is therefore optimal given its information. Writing $b=\alpha/(1-\alpha)$, we get $\Pr[p\le v]=\Pr[X\ge-\ln v/(1-\alpha)]=v^{b}$, that is, $p\sim\mathrm{Beta}(b,1)$. The best of $m$ independent candidates yields $\max_l p_l$, whose CDF is $v^{mb}$ and whose mean is $mb/(mb+1)=p_m(\alpha)$.
+\end{proof}
+
+\begin{corollary}[Steering under the runner-up rule]\label{cor:qrl}
+Consider proposer-dependent seeds in the race without threshold of~\cite{QRL}, and a single-identity adversary that uses only its decision at slot $T-1$. (a)~If it observes the honest runner-up's reveal before its publish-or-skip decision is irrevocable (e.g., rushing), it captures slot $T$ with probability $\alpha+\alpha^2(1-\alpha)/(1+\alpha)$. (b)~Otherwise, it captures slot $T$ with probability $\alpha\big(\alpha+(1-\alpha)\alpha^{1/(1-\alpha)}\big)+(1-\alpha)\alpha$. Both exceed $\alpha$. Splitting into more identities raises the probability of holding the top $L\ge 2$ ranks, hence the option count, so Sybil invariance fails.
+\end{corollary}
+\begin{proof}[Proof sketch]
+The adversary leads slot $T-1$ with probability $\alpha$ by \cref{lem:race}; otherwise it can still choose between the honest leader's seed and the runner-up's by skipping, which is the case $m=2$ of \cref{prop:steer}. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+\noindent For $\alpha=0.3$ the capture probability is $0.348$ ($+16\%$) in case~(a) and $0.338$ in case~(b); $p_{16}(0.1)=0.64$. Target slots matter because roles attach to slot indices, for example the last height of an epoch, whose state the checkpoint commits to, or the slot whose block includes or censors a dispute-relevant transaction.
+
+\subsection{Epoch Seeds: Ideal Model}
+
+In QPoS-S (\cref{sec:bft}), each validator reveals its committed secret $r_i$ in the previous epoch's reveal window, in an order drawn from the previous seed; the epoch seed hashes all reveals. Throughout, $\alpha<1/3$, and the bounds of this section concern the network after GST, when \cref{lem:incl} applies; before GST, honest reveals can be delayed and liveness and fairness may degrade, while safety (\cref{prop:bft}(a), \cref{thm:e2e}) is unaffected.
+
+In each slot, the scores rank all identities as a stake-weighted sample without replacement (\cref{lem:race},~\cite{efraimidis2006}). Ranks $1,\dots,L+1$ propose in rounds $0,\dots,L$ of the slot's BFT height (\cref{sec:bft}); the first of them that is online and not suppressed proposes the block that is committed after GST (\cref{prop:bft}). The adversary may suppress at most $B\le L$ honest identities per slot. Call a slot \emph{guaranteed} if its first $B+1$ ranks are honest; a guaranteed slot has an honest proposer whatever the adversary suppresses. Let $w_{\max}$ be the largest honest stake, $\alpha_B=\alpha/(1-Bw_{\max})$ and $p_B=1-(1-\alpha_B)^{B+1}$; without denial of service, $p_0=\alpha$.
+
+Let $i^\ast$ be the best-ranked honest identity of the tail (it reveals last among honest tail identities), $\tau^\ast$ the first time $r_{i^\ast}$ leaves validator $i^\ast$, and $c$ the number of (adversarial) identities ranked above $i^\ast$, which reveal after it. The adversary decides which of them reveal, so the reveal set takes at most $m=2^c$ values. Let $\mathsf{Fail}$ be the event that the tail contains no honest identity, or that the common phase or some tail sub-window has no guaranteed slot after its first slot. It depends only on the order and the previous schedule, both fixed before $\tau^\ast$.
+
+\begin{definition}[Ideal seed experiment]\label{def:ideal}
+An experiment is \emph{$m$-ideal} if, at time $\tau^\ast$, it samples for each of the at most $m$ possible reveal sets $b$ an independent uniform table of scores and next-epoch order keys, independent of everything before $\tau^\ast$; it makes all tables available to the adversary; and every party uses the table of the reveal set that actually results.
+\end{definition}
+
+\begin{theorem}[Leader election in the ideal model]\label{thm:schedule}
+In any $m$-ideal experiment with continuous scores: (a)~Given the reveal set, the proposer ranking of each slot is a fixed public function of the table. No adversarial action within the epoch (skipping, withholding proposals, choosing among its identities) changes any ranking, except by removing the adversary's own identities. If $m=1$, slot leaders are independent across slots and distributed as in \cref{lem:race}. (b)~The adversary chooses the table among at most $m\le 2^c$ candidates by withholding a subset of its late reveals. A slot is not guaranteed with probability at most $p_B$ under each candidate, and the adversary can propose only in such slots. It proposes in a fixed target slot with probability at most $1-(1-p_B)^m$, and its expected fraction of the $k$ slots of the epoch is at most $p_B+\sqrt{c\ln 2/(2k)}$. (c)~The probability that none of $n$ specified slots is guaranteed is at most $\min\{1,mp_B^{n}\}$. For a window of $n$ consecutive slots whose start the adversary may choose after seeing the schedule, it is at most $\min\{1,(k-n+1)mp_B^{n}\}$.
+\end{theorem}
+\begin{proof}[Proof sketch]
+Part~(a) holds because the ranking of a slot sorts a row of the table, which no action within the epoch changes; for $m=1$, \cref{lem:race} applies. For~(b), given the ranks already drawn, the next rank is adversarial with probability at most $\alpha/(1-g)$, where $g$ is the honest stake ranked so far; this bounds one slot under one candidate table, and the adversary's choice among $m$ independent tables costs at most a factor $m$. Part~(c) follows from the independence of the slots under the selected table. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\noindent The fallback proposers matter only under denial of service: with $L\ge B$, a slot loses its honest proposer only if it is not guaranteed.
+
+\begin{lemma}[Reveals are included]\label{lem:incl}
+Suppose that slots are QPoS-S/BFT heights (\cref{sec:bft}), that the network is after GST with delays at most $\Delta_{\mathcal S}$ and timeouts as in \cref{prop:bft}(b) with $r_0=0$, and that an honest proposer includes every reveal it received before proposing, at least $\Delta_{\mathcal S}$ after its height started. If a phase or sub-window of $\ell$ slots has a guaranteed slot after its first slot, every honest reveal of that phase or sub-window is included. Under each candidate table of the epoch that contains the window, this fails with probability at most $p_B^{\ell-1}$.
+\end{lemma}
+\begin{proof}[Proof sketch]
+A reveal sent at the start of its sub-window reaches every honest validator within $\Delta_{\mathcal S}$; by \cref{prop:bft}(b), every height after GST commits, and some height of the sub-window has an honest, online, unsuppressed first-ranked proposer, which includes all pending transactions. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\begin{proposition}[Late reveals are rare]\label{prop:late}
+Consider consecutive $m$-ideal epochs, each with respect to its own $c$, starting from an epoch with $c=0$. Let $\mu=(1-2\alpha)/(1-3\alpha)$, and let $\mathsf{OK}_e$ be the event that $\mathsf{Fail}$ occurs in none of the epochs up to $e$. Then, for every epoch $e$ and every $x\ge1$,
+\[
+\Pr[c_e\ge x\wedge\mathsf{OK}_e]\le\mu\alpha^x,\qquad\mathbb E[2^{c_e}\mathbf 1_{\mathsf{OK}_e}]\le\mu,\qquad
+\Pr[\mathsf{OK}_{e-1}\wedge\neg\mathsf{OK}_e]\le\delta_{\mathsf{LE}},
+\]
+where $\delta_{\mathsf{LE}}=\mu(\alpha^{L_t}+L_tp_B^{\ell_s-1}+p_B^{\ell_0-1})$. The adversary proposes in a fixed target slot of epoch $e$ with probability at most $\pi_{\mathsf{cap}}+e\delta_{\mathsf{LE}}$, where
+\[
+\pi_{\mathsf{cap}}=p_B+\sum_{x\ge1}\min\{1,\mu\alpha^x\}\big((1-p_B)^{2^{x-1}}-(1-p_B)^{2^x}\big).
+\]
+\end{proposition}
+\begin{proof}[Proof sketch]
+The registrations and the corrupt set of an epoch's reveal window are fixed before that epoch's candidate tables are sampled, so its order is a stake-weighted sample whose first $x$ ranks are all adversarial with probability at most $\alpha^x$. By \cref{lem:incl}, an honest identity in the tail reveals in time, which bounds the number of late adversarial reveals; a union bound over epochs gives the claim. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\noindent For $B=0$ and $\alpha=0.1$, $0.2$, $0.3$, $\pi_{\mathsf{cap}}=0.112$, $0.265$, $0.622$, and with $L_t=25$ and $\ell_s=\ell_0=52$, $\delta_{\mathsf{LE}}\le2^{-41.4}$ at $\alpha=0.3$ ($2^{-40.7}$ with $B=1$). Because rank~$1$ of the order is drawn in proportion to stake, Sybil splitting does not help the adversary obtain the last positions. The online supplement (\cref{S:sec:s-consensus}) gives further values.
+
+\subsection{From the Ideal Model to the Protocol, Against Quantum Adversaries}
+
+
+
+
+\begin{theorem}[Ideal to real, QROM]\label{thm:fresh}
+Model the commitment and seed functions of QPoS-S, cSHAKE256 with distinct tags, as a quantum random oracle independent of the score oracle $\RO$ and of ML-DSA's internal hashing. Let commitments, secrets and seeds have $n_c$, $n_r$ and $n_s$ bits, and let identities and epochs be fixed-length fields of $n_p$ bits in total. Assume mildly adaptive corruption (\cref{sec:model}), the conditions of \cref{lem:incl}, that $\mathsf{Fail}$ does not occur, and that $c\le\bar c$; on $\neg\mathsf{Fail}$, $\bar c=L_t-1$ suffices. Let $m=2^{\bar c}$, and let $t$ count all oracle queries of all parties before $\tau^\ast$. Then there is an $m$-ideal experiment such that, for every $[0,1]$-valued function $F$ of the epoch's leaders and the adversary's final output,
+\begin{align*}
+\big|\mathbb E_{\mathsf{real}}[F]-\mathbb E_{\mathsf{ideal}}[F]\big|&\le\epsilon_{\mathsf{lead}},\\
+\epsilon_{\mathsf{lead}}&=\frac{2^{n_p+2n_r}}{2^{n_c+1}}+\frac{2t}{2^{n_r/2}}+\frac{2t\sqrt m}{2^{n_s/2}}+\frac{m^2}{2^{n_s+1}}.
+\end{align*}
+Queries made after $\tau^\ast$ do not appear in the bound.
+\end{theorem}
+\begin{proof}[Proof sketch]
+We first make commitments binding (each accepted reveal must be the smallest opening of its commitment), which fails only on an oracle collision. A hybrid then answers commitment and seed queries made before $\tau^\ast$ with an independent oracle and reprograms the seed inputs of the at most $m$ possible reveal sets at $\tau^\ast$. By a reprogramming lemma in the style of Bennett et al.~\cite{bbbv1997}, the adversary distinguishes the hybrid from the real experiment only through its query magnitude on the hidden inputs, which gives the stated bound; the hybrid is an $m$-ideal experiment. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\noindent QPoS-S uses $n_r=n_s=512$, $n_c=1536$ and $64$-bit identity and epoch fields ($n_p=128$). For $t=2^{64}$ and $\bar c=L_t-1=24$, the four terms are $2^{-385}$, $2^{-191}$, $2^{-179}$ and $2^{-465}$, so $\epsilon_{\mathsf{lead}}\le 2^{-178.9}$. The value $\bar c=24$ is a worst case; by \cref{prop:late}, $c$ is usually $0$ or $1$. Scores and order keys use $\Hash$ with $h=256$. The wide secrets and seeds keep the two hiding terms small. The wide commitments make binding statistical in the QROM, so the proof needs no argument about computationally binding commitments against quantum adversaries. In practice, SHAKE-based binding is capped at the function's 256-bit security claim.
+
+\begin{corollary}[Real protocol]\label{cor:real}
+Let $m=2^{L_t-1}$ and $\epsilon_{\mathsf{LE}}=\epsilon_{\mathsf{lead}}+\epsilon_{\mathsf{disc}}$, where $\epsilon_{\mathsf{disc}}=(k+1)mN(N-1)2^{-h}$ applies \cref{lem:race} to the $k$ slot races and the order race of each candidate, and $N$ counts all registered identities. Against quantum adversaries with mildly adaptive corruption, under the conditions of \cref{lem:incl}, every bound of \cref{thm:schedule,prop:late,lem:incl} holds in the real protocol, for the first $E$ epochs, up to an additive $2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})$. In particular, the adversary proposes in a fixed target slot with probability at most $\pi_{\mathsf{cap}}+2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})$, and an epoch has no guaranteed slot among $n$ consecutive slots placed by the adversary with probability at most $(k-n+1)\mu p_B^{n}+2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})$.
+\end{corollary}
+\begin{proof}[Proof sketch]
+Replace the epochs by $m$-ideal ones one at a time using \cref{thm:fresh}; each step costs $\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}}$, with $\delta_{\mathsf{LE}}$ from \cref{prop:late}, and the bounds of \cref{thm:schedule} then hold for the idealized epochs. The full proof is in \cref{S:sec:s-consensus} of the online supplement.
+\end{proof}
+
+\para{Consequences.} By \cref{cor:real}, an honest transaction is included, and hence final (\cref{prop:bft}), within $n$ slots of any start chosen after the schedule is public, except with probability $\zeta+2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})$, whenever $n\ge\ln(k\mu/\zeta)/(-\ln p_B)$. For $\alpha=0.3$ and $k=2000$, $\zeta=2^{-40}$ needs $n=31$ slots without denial of service and $n=56$ with $B=1$, and for $E=2^{20}$ epochs $2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})<2^{-19}$. The online supplement (\cref{S:sec:s-consensus}) discusses the reveal window and suspension.
+
+\para{Long-range attacks.} A posterior corruption of retired keys allows the adversary to build an alternative history~\cite{gazi2018stakebleeding}. Signature unforgeability, on which the analysis of~\cite{myeprint} relied, does not prevent this. In PQ-Vault, $\Vault$ accepts only checkpoints for the epoch after its latest finalized checkpoint, verified against the attestor commitment $\Ratt^{e}$ fixed by that checkpoint. Bootstrapping nodes use the vault log as their weak-subjectivity source. Under \cref{asm:l1}, an alternative history that forks before the latest anchored checkpoint is rejected outright. A fork after it requires a certificate for the current attestor set, whose members are still bonded by our unbonding condition; forging one is bounded by \cref{thm:qrom,thm:opf}.
+
+\section{Accepting Certificates on L1}\label{sec:opf}
+
+Direct L1 verification ($\Theta(\kr)$ ML-DSA verifications on calldata) costs $1.8\times10^{8}$ to $1.1\times10^{9}$ gas, above the per-transaction cap (\cref{sec:gas}), so certificates must be compressed.
+
+\subsection{A Non-PQ SNARK Cannot Be the Acceptance Path}
+The sidechain design of~\cite{myeprint} used a Groth16~\cite{groth16} proof over certificates; this is unsound once L1 \emph{accepts} checkpoints on its strength.
+
+\begin{proposition}\label{prop:snark}
+If $\Vault$ finalizes a checkpoint whenever a Groth16 proof $\Pi$ of ``all certificates verify'' is valid, then a QPT adversary can finalize an arbitrary checkpoint, and with it arbitrary withdrawals, with probability $1-\negl$.
+\end{proposition}
+\begin{proof}
+The common reference string contains $[\tau^i]_1$ and $[\tau]_2$ for a trapdoor $\tau$. Shor's algorithm computes $\tau$ from $[\tau]_1$. With $\tau$ (and the other trapdoor elements, computed the same way), the Groth16 simulator outputs a valid proof for any statement, true or false. The vault accepts it.
+\end{proof}
+
+\noindent We therefore use an optimistic protocol with a PQ dispute path, whose happy path costs almost nothing; a transparent hash-based proof system is the alternative.
+
+\subsection{Optimistic Acceptance with Single-Reveal Fraud Proofs}
+Apart from the range check on $\Ws$ (done at proposal), $\mathsf{Vf}$ (\cref{alg:cert}) is a \emph{conjunction of per-coin checks}. An L1 attestor leaf holds $(\eta_i,w_i)$, where $\eta_i$ is the hash of $i$'s expanded ML-DSA key (\cref{sec:vault}). For each coin index $j$, the \emph{record} $r_j=(j,i_j,\eta_{i_j},w_{i_j},\sigma_{i_j},L_{i_j},\pi^{\mathsf{sig}}_{j},\pi^{\mathsf{att}}_{j})$ holds the covering leaf and its two paths, and $\mathsf{Local}(j,r_j)=1$ iff
+(i)~$i_j<N$, $w_{i_j}>0$ and $L_{i_j}\le c_j<L_{i_j}+w_{i_j}\le \Ws$, with $c_j$ computed from the proposal's $M_e$, $\Rsig$, $\Ws$ and its snapshot of $\Ratt$, $\Wp$ and $N$;
+(ii)~$\pi^{\mathsf{sig}}_j$ and $\pi^{\mathsf{att}}_j$ have length $d$ and open $(\sigma_{i_j},L_{i_j})$ under $\Rsig$ and $(\eta_{i_j},w_{i_j})$ under $\Ratt$, both at position $i_j$; and
+(iii)~$\sigma_{i_j}$ has the scheme's length and verifies on $M_e$ under the expanded key whose hash is $\eta_{i_j}$.
+The relayer commits to the records in a Merkle tree $C_{\cert}$ of depth $\lceil\log_2\kr\rceil$, with $r_j$ at index $j$; its leaf hashes a fixed-length encoding of $r_j$ that includes the hashes of $\sigma_{i_j}$ and of both paths.
+
+\begin{lemma}[Local decomposition]\label{lem:local}
+Except for a collision of $\Hash$, $\mathsf{Local}(j,r_j)=1$ for all $j<\kr$ if and only if the distinct positions $P=\{i_j\}$, their leaves, and the multiproofs assembled from the single paths form a certificate that \cref{alg:cert} accepts, instantiated with the vault's leaf encodings.
+\end{lemma}
+\begin{proof}[Proof sketch]
+Two records at the same position would both open there under $\Rsig$ and $\Ratt$, a collision; otherwise the conditions of \cref{alg:cert} decompose into per-record checks. The full proof is in \cref{S:sec:s-opf} of the online supplement.
+\end{proof}
+
+\para{Protocol.} A proposal is created by $\mathsf{propose}$ or $\mathsf{proposeAfter}$ (\cref{sec:vault}) at time $\tau_0$ and is \emph{pending} until it is finalized, rejected or stale. Times are block timestamps at inclusion. The dispute protocol has five kinds of transitions. \emph{Proposal and data.} The relayer publishes the records as blob data. Safety never relies on blobs: a watcher that cannot fetch the records or match them to $C_{\cert}$ uses the open-all request. The \emph{challenge deadline} is $\tau_0+T_{\mathsf{ch}}$, extended to $\max\{\tau_0+T_{\mathsf{ch}},\tau_{\mathsf{post}}+\Delta_{\mathsf{post}}\}$ if an open-all posting completed at $\tau_{\mathsf{post}}$. \emph{Coin challenge.} Before the challenge deadline, anyone may call $\mathsf{challenge}(j)$, with bond $b_C$ and at most once per index, which opens a challenge with response deadline $\tau+\Delta_{\mathsf{resp}}$. Up to and including that deadline, any party may call $\mathsf{respond}(j,r,\hat{pk})$. The call (1)~reverts unless $r$ authenticates under $C_{\cert}$ at index $j$; (2)~rejects the proposal if the committed data fail (i) or (ii); (3)~reverts unless the expanded key $\hat{pk}$ hashes to $\eta_{i_j}$ (with key contracts: unless the contract's code hash equals $\eta_{i_j}$), and unless the caller supplied at least the fixed verification gas, so a caller cannot make an honest response fail by starving the verifier; and (4)~rejects the proposal if the signature fails, and closes the challenge if it verifies. $\mathsf{timeout}(j)$ rejects the proposal after an unanswered response deadline. \emph{Open-all.} Before the challenge deadline, anyone may call $\mathsf{challengeAll}$, with bond $b_O$ and at most once per proposal, which requires all records to be posted as calldata within $\Delta_{\mathsf{open}}$. $\mathsf{postRecords}$ accepts records that authenticate under $C_{\cert}$ without evaluating $\mathsf{Local}$, and sets $\tau_{\mathsf{post}}$ once all $\kr$ are posted. If the posting is incomplete at its deadline, $\mathsf{timeoutAll}$ rejects the proposal. \emph{Finalization.} $\mathsf{finalize}$ requires that the challenge deadline has been reached, that no coin challenge is open, that no posting is pending, and that the proposal's epoch is at most $e^\ast+1$. The proposal is then finalized if its epoch is $e^\ast+1$ and its parent message equals $M_{e^\ast}$, and stale otherwise; a chained proposal whose parent is still pending waits. \emph{Payments.} On rejection, the challenger whose challenge or open-all request caused it is credited $b_R$ and its own bond; other open challengers recover $b_C$ with $\mathsf{refundChallenge}$, and an open-all requester recovers $b_O$ with $\mathsf{refundAll}$; a correct answer credits $b_C$ to the relayer, and finalization credits $b_O$ to the relayer if an open-all posting was made. Recipients pull payments, so a recipient that refuses transfers cannot block a transition.
+A proposal is thus rejected only on an authenticated record that fails $\mathsf{Local}$ or on an expired deadline; a malformed record, wrong path or wrong key from a third party only reverts. A challenge or open-all request is accepted only strictly before its deadline, a response or posting up to and including its deadline, $\mathsf{finalize}$ from the challenge deadline on, and $\mathsf{timeout}$ and $\mathsf{timeoutAll}$ only strictly after their deadlines, so no timestamp admits both an action and the transition that its deadline allows.
+
+\para{Bonds.} Unavailable data cannot be attributed: a watcher cannot prove that the relayer withheld the blob, and the relayer cannot prove that it published it. One of them must bear the cost of forcing the data on chain, about $10^3$ times the cost of the request ($3.0\times10^7$ against $3.1\times10^4$ gas, \cref{tab:gas}). With $b_O$ at least the posting cost at a gas-price ceiling $p^{\max}$, $b_O\ge 3.0\times10^7p^{\max}$ ($5.3\times10^7p^{\max}$ at $341$ reveals), a griefer pays the relayer's posting cost, while an honest watcher facing a withholding relayer gets its bond back with the rejection; it must be able to lock $b_O+b_C$ per pending proposal for at most $T_{\mathsf{fin}}$ (\cref{asm:watcher}). So that an attacker cannot exhaust watchers with withholding proposals, the relayer bond must cover both, $b_R\ge b_O+b_C$. The prototype uses $b_R=b_O=1$\,ETH and $b_C=0.1$\,ETH as test constants, which do not satisfy this rule; a deployment must meet it for a chosen ceiling (for example, $b_O=1$\,ETH covers a $193$-record posting up to $33$\,gwei and a $341$-record posting up to $18$\,gwei). Our tests show that bonds are credited as specified, not that they reimburse the relayer at every gas price; collecting them also costs a claim transaction of about $3\times10^4$ gas.
+
+\para{Timing.} Let $\Delta_{\mathsf{chk}}$ bound the time an honest watcher needs to observe a proposal or a completed posting, fetch the records and evaluate $\mathsf{Local}$ on all of them, and let $\Delta_{\mathsf{prep}}$ bound the relayer's time to prepare a response or posting. All $\Delta$'s bound differences of inclusion timestamps. We require $T_{\mathsf{ch}}> \Delta_{\mathsf{chk}}+\Delta_{\mathsf{inc}}$ and $\Delta_{\mathsf{post}}> \Delta_{\mathsf{chk}}+\Delta_{\mathsf{inc}}$, which match the strict guards on challenges, and $\Delta_{\mathsf{open}},\Delta_{\mathsf{resp}}\ge\Delta_{\mathsf{prep}}+\Delta_{\mathsf{inc}}$, which match the inclusive guards on postings and responses; the relayer submits all posting transactions (seven in our measurements) concurrently. Every pending proposal is then \emph{eligible} for a final transition ($\mathsf{finalize}$, $\mathsf{timeout}$ or $\mathsf{timeoutAll}$) by $T_{\mathsf{fin}}=T_{\mathsf{ch}}+\Delta_{\mathsf{open}}+\Delta_{\mathsf{post}}+\Delta_{\mathsf{resp}}$ after its inclusion. A transition executes when some party submits it; submitted by an honest party once eligible, it is included by $T_{\mathsf{fin}}+\Delta_{\mathsf{inc}}$. Safety never depends on these calls, since a proposal with an open challenge or pending posting cannot be finalized. A stale proposal has no effect on the vault's state from the moment another proposal for its epoch is finalized; only its bond refund needs a call. The worst case is an open-all request just before $\tau_0+T_{\mathsf{ch}}$, followed by a coin challenge just before the extended deadline. Our contract uses $T_{\mathsf{ch}}=7$ days, $\Delta_{\mathsf{open}}=\Delta_{\mathsf{resp}}=1$ day and $\Delta_{\mathsf{post}}=2$ days, in line with optimistic rollups~\cite{kalodner2018arbitrum}, so $T_{\mathsf{fin}}\le 11$ days. Each coin index can be challenged at most once, so at most $\kr$ responses are ever needed per proposal.
+
+\begin{theorem}[Optimistic acceptance]\label{thm:opf}
+Assume \cref{asm:l1,asm:pq,asm:slow,asm:watcher} and the timing conditions above. Then the following hold. (Safety) The probability that $\Vault$ finalizes a proposal whose $M_e$ meets the winning condition of \cref{def:game}, with the attestor list committed by the proposal's snapshot of $\Ratt$, is at most the bound of \cref{thm:qrom} plus $\delta_{\mathsf{col}}=(12t^3+2q_C)/2^{h_C}$, where $q_C=2\kr(\lceil\log_2\kr\rceil+2d+7)$ and $h_C$ is the smallest output width of $C_{\cert}$, $\Rsig$, $\Ratt$ and the key hashes $\eta_i$ ($h_C=256$ in the deployed vault; with key contracts, \texttt{EXTCODEHASH} fixes the width of $\eta_i$ at $256$). Since $\mathsf{Col}$ ranges over the whole oracle, $\delta_{\mathsf{col}}$ also excludes two expanded keys with the same hash $\eta$, and, in \cref{thm:e2e}, two headers with the same $M_e$ or two withdrawal trees with the same root. (Liveness) An honest relayer's proposal is never rejected except with probability $\delta_{\mathsf{col}}$; it is eligible for finalization at $\tau_0+T_{\mathsf{ch}}$ if no dispute is raised, and by $\tau_0+T_{\mathsf{fin}}$ otherwise, once its parent (if chained) is finalized; if the relayer then submits $\mathsf{finalize}$, it is finalized within a further $\Delta_{\mathsf{inc}}$. (Cost) Each frivolous coin challenge costs its sender $b_C$ and each frivolous open-all request $b_O$, both paid to the relayer. An honest watcher locks at most $b_O+b_C$ per proposal, which it recovers, with $b_R$, if the proposal is rejected because of its challenge or request.
+\end{theorem}
+\begin{proof}[Proof sketch]
+Exclude collisions, so that the committed records are unique. \emph{Safety:} if a finalized proposal met the winning condition, some committed record would fail $\mathsf{Local}$ (\cref{lem:local}) or the records would be unavailable; the honest watcher of \cref{asm:watcher} would then challenge that index or request open-all before the deadline, and by the timing conditions its transaction is included in time, so the proposal is rejected unless the relayer answers with a forged signature. \emph{Liveness:} an honest relayer answers every challenge and posting before its deadline at the stated cost. The full proof is in \cref{S:sec:s-opf} of the online supplement.
+\end{proof}
+
+\subsection{End-to-End Custody}
+
+\begin{theorem}[Custody safety]\label{thm:e2e}
+Assume \cref{asm:l1,asm:pq,asm:slow,asm:watcher}, the timing conditions above, and, in every epoch $e$, corrupt attestor stake below $W^e/3$ with $\Wp^e=\lfloor W^e/3\rfloor$. Assume also the honest-signing rule of \cref{sec:bft}, and let $\mathsf{Fin}$ be the event that two honest validators consider conflicting checkpoints of the same epoch final. Then over $E$ epochs, for every QPT adversary making $t$ oracle queries in total,
+\begin{align*}
+\Pr[\text{G1 violated}]\le{}& E\Big(12t^2\varepsilon^\ast+\frac{48t^3+2q_V}{2^h}+\delta_{\mathsf{col}}\Big)\\
+&+2E\Adv^{\mathsf{uf}}_{N_{\mathsf{tot}}}+\Adv^{\mathsf{uf}}_{U}+\Pr[\mathsf{Fin}],
+\end{align*}
+where $\varepsilon^\ast\le 2^{-\lambda}/(12t^2)$ under \cref{eq:rule} when $t\le q(1+2^{-20})$ (\cref{sec:rule}), $N_{\mathsf{tot}}$ is the number of honest attestor keys generated over the whole experiment, and $U$ is the number of user keys.
+\end{theorem}
+\begin{proof}[Proof sketch]
+By induction over epochs, outside the bad events (collisions, signature forgeries, grinding, conflicting finality, and certificates by retired keys), the finalized checkpoint messages are those of the honest sidechain, the vault's attestor set is the honest next set, and every payment is a leaf of a finalized withdrawal tree, paid once. The bound is the sum of the probabilities of the bad events. The full proof is in \cref{S:sec:s-opf} of the online supplement.
+\end{proof}
+
+\noindent The union bound over epochs is why the reveal rule needs $\lambda+\log_2E$ for a lifetime target (\cref{sec:rule}). By \cref{prop:bft}(a), $\Pr[\mathsf{Fin}]\le\Adv^{\mathsf{uf}}_{N_{\mathsf{tot}}}$, so the bound rests only on ML-DSA, the random oracle, L1 and the committee and watcher assumptions; execution validity is not part of $\mathsf{Fin}$, because the honest-signing rule enforces it. Chained proposals do not change the argument, as the proof shows.
+
+\para{Liveness (G4).} After GST, suppose honest transactions are included on the sidechain within $\Delta_{\mathsf{sc}}$ (except with probability $\zeta+2E(\epsilon_{\mathsf{LE}}+\delta_{\mathsf{LE}})$, \cref{cor:real,prop:bft}), and an honest relayer proposes each honest checkpoint, chained to its honest predecessor, and calls $\mathsf{finalize}$ once eligible. Each such proposal is eligible by $T_{\mathsf{fin}}$ after its inclusion, and its predecessor, proposed earlier, by then too; competing fraudulent proposals cannot make it stale except with the probability of \cref{thm:e2e}. An honest withdrawal is therefore paid within $\Delta_{\mathsf{sc}}$ plus the rest of the epoch, certification, and $T_{\mathsf{fin}}+3\Delta_{\mathsf{inc}}$ (\cref{thm:opf,asm:l1}).
+
+\subsection{Slashing}\label{sec:slashing}
+The prototype keeps stake on the sidechain, so the vault cannot slash. If stake were also locked on L1, the vault could check \emph{equivocation}: two ML-DSA signatures under one key, plus the key's attestor leaf, on different checkpoint messages for the same epoch or on different prevotes or precommits for the same height \emph{and round}. With lazy keys this costs about two dispute responses, $3.2\times10^6$ to $1.7\times10^7$ gas (\cref{tab:gas}). Votes for different blocks in different rounds are not evidence by themselves, since Tendermint lets an unlocked validator change its vote; proving a locking violation needs earlier prevotes and the absence of a justifying quorum, which two signatures do not show. A \emph{consistent} fraudulent checkpoint, signed by over a third of the stake without equivocation, leaves no evidence the vault can check without a validity or fraud proof of the sidechain's execution, which we leave open. The capital comparison is therefore conditional: only if every fraud left slashable evidence would $W/3>V$ of slashable stake on L1 make certifying a fraudulent checkpoint cost more than the escrow $V$. Slashing deters equivocation, but does not by itself make the committee assumption economic.
+
+\section{Implementation and Evaluation}\label{sec:eval}
+
+\para{Artifacts.} All code, raw results, plotting scripts and reproduction scripts are public in release v2.0.0 of our repository~\cite{pqvault_artifact}, and all experiments use fixed seeds.
+They comprise \texttt{pqcert}, a Rust implementation of \cref{alg:cert} with FIPS~204 ML-DSA-44/65/87, round-3 Dilithium and Falcon backends; \texttt{pycert}, a Python reference implementation; a multi-process TCP test program; the Solidity vault with its Foundry tests, lazy-key adapters and a 384-bit component benchmark; and the simulators \texttt{bft\_sim.py} and \texttt{threshold\_sim.py} and Monte Carlo simulators for QPoS-S and grinding (details in the online supplement, \cref{S:sec:s-eval}).
+The round-3 Dilithium rows are labeled ``(r3)''.
+
+\para{Setup.} \emph{M1}: a cloud VM with 2 vCPUs (Intel Xeon, 2.8\,GHz) and 8\,GB RAM, used for the network experiment, the Python verifier and the hash-based baseline components. \emph{M2}: a laptop VM with 2 vCPUs on an Intel Core i9-13900HX and 3\,GB RAM, used as a heterogeneous light client. \emph{M3}: a cloud VM with 2 vCPUs (Intel Xeon, 2.1\,GHz), used for all certificate tables of \cref{sec:eval}, the contract tests and the simulations. All timings are single-threaded medians. Unless stated otherwise, $\lambda=128$, $\log_2 q=64$, $\kappa_Q=4$, $\delta=0.1$, $\Wp=\lfloor W/3\rfloor$, stake is log-normal ($\sigma=1.5$), uniform or Zipf ($s=1$), and validators sign in random order until at least $85\%$ of the stake has signed. When a target fraction is given, validators sign until it is reached, so the signed fraction overshoots by at most one validator's stake.
+
+\para{Negative tests.} Every benchmark run includes negative tests: a tampered signature, a shifted interval, a dropped reveal, a claimed signed weight above $W$, and an extra valid but unused reveal. The verifier rejected all of them in every run.
+
+\subsection{Certificate Size and Cost}
+\Cref{tab:cert} reports certificates with real FIPS~204 ML-DSA-44 signatures next to round-3 Dilithium2, on the same machine and attestor lists, and \cref{fig:size} shows sizes across stake distributions (from an earlier run with $\Wp=\lfloor 0.3333\,W\rfloor$, which yields the same $\kr$ but slightly different reveal sets). \emph{Compactness.} At fixed $\lambda$, $q$ and $\Ws/\Wp$, $\kr$ does not depend on $N$, and the size $O(\kr(|pk|+|\sigma|)+h\kr\log N)$ grows logarithmically in $N$ while $\Ws/\Wp$ stays bounded away from $1$: from $0.31$\,MB at $N=2^8$ to $0.81$\,MB at $N=2^{16}$ for ML-DSA-44. Shipping all signatures and keys costs $208$\,MB at $N=2^{16}$, $256\times$ more, a ratio growing as $\Theta(N/\log N)$. \emph{FIPS~204 versus round 3.} Both have the same key and signature sizes, so sizes differ only because the coins select different positions ($-10\%$ to $+1\%$); ML-DSA-44 verification is $10$--$22\%$ slower with these implementations. \emph{Cost of quantum security.} The QROM rule raises $\kr$ by $35\%$ ($143$ to $193$), but coins collide on heavy attestors, so distinct reveals grow less; at $N=2^{16}$ the size grows by $33\%$ and verification time by $30\%$. \emph{Stake skew helps.} Under Zipf stake, coins concentrate on large validators and the certificate shrinks to $0.57$\,MB at $N=2^{16}$ (\cref{fig:size}). At $N=2^{16}$, verification takes $22$\,ms on one core and building $0.48$\,s, dominated by hashing the signature tree.
+
+
+
+
+
+\begin{table}[t]
+\begin{minipage}[c]{0.615\textwidth}
+\centering
+\caption{Certificates on M3 (log-normal stake, QROM rule, $\Wp=\lfloor W/3\rfloor$). Each cell gives ML-DSA-44 / Dilithium2 (r3). ``Distinct'': distinct reveals; ``Gain'': size of all signatures and keys divided by certificate size.}
+\label{tab:cert}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}rcccccc@{}}
+\toprule
+$N$ & $\kr$ & Distinct & Size (MB) & Gain & Build (ms) & Verify (ms)\\
+\midrule
+$2^{8}$  & 192 & 82 / 81 & 0.31 / 0.31 & $2.6$ / $2.7\times$ & 2.3 / 2.3 & 9.7 / 8.1\\
+$2^{10}$ & 192 & 120 / 133 & 0.47 / 0.52 & $7.1$ / $6.4\times$ & 8.1 / 7.8 & 13.5 / 12.3\\
+$2^{12}$ & 193 & 173 / 173 & 0.69 / 0.69 & $19$ / $19\times$ & 32 / 31 & 19.9 / 17.0\\
+$2^{14}$ & 193 & 183 / 188 & 0.75 / 0.77 & $70$ / $68\times$ & 126 / 129 & 20.8 / 18.0\\
+$2^{16}$ & 193 & 192 / 190 & 0.81 / 0.80 & $256$ / $258\times$ & 475 / 485 & 22.2 / 18.2\\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Classical rule, $2^{16}$:} $\kr=143$; $143$/$140$ distinct; $0.61$/$0.60$\,MB; $17.1$/$13.8$\,ms}\\
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.36\textwidth}
+\centering\captionsetup{justification=raggedright,singlelinecheck=false}
+\includegraphics[width=\textwidth]{figs/fig_size.pdf}
+\captionof{figure}{Certificate size vs.\ $N$ (Dilithium2, sizes of ML-DSA-44; $85\%$ signed). Colors: stake distribution; solid: QROM rule; dotted: classical; black: all signatures.}
+\label{fig:size}
+\end{minipage}
+\end{table}
+
+\subsection{384-Bit Commitments}\label{sec:h384-eval}
+Widening all certificate trees to 384-bit hashes grows certificates by $1$--$6\%$ ($0.81$ to $0.86$\,MB for ML-DSA-44 at $N=2^{16}$, all with the $\kr=193$ of the per-checkpoint rule), and median ML-DSA-44 verification time changes by $-2.4$ to $+1.2$\,ms with no consistent sign. \Cref{tab:h384} gives the per-configuration results; each run also changes the coins and hence the reveal sets, so the differences combine wider hashes and different reveals. \Cref{sec:gas} measures the on-chain side.
+
+\begin{table}[t]
+\centering
+\caption{Keccak-384 vs.\ Keccak-256 commitments (log-normal, QROM, M3).}
+\label{tab:h384}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{ML-DSA-44 size (MB)} & \multicolumn{2}{c}{Dilithium2 (r3) size (MB)} & ML-DSA-44 verify (ms)\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-6}
+$N$ & $h=256$ & $h=384$ & $h=256$ & $h=384$ & $h=256$ / $384$\\
+\midrule
+$2^{12}$ & 0.691 & 0.699 ($+1.1\%$) & 0.690 & 0.725 ($+5.1\%$) & 19.6 / 20.8\\
+$2^{14}$ & 0.754 & 0.784 ($+4.0\%$) & 0.772 & 0.785 ($+1.6\%$) & 21.2 / 21.7\\
+$2^{16}$ & 0.813 & 0.862 ($+6.0\%$) & 0.805 & 0.850 ($+5.7\%$) & 25.6 / 23.2\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Baselines: Signature Schemes}\label{sec:baselines}
+The signature scheme sets most of the cost. \Cref{tab:base} compares ML-DSA-44/65/87, round-3 Dilithium, Falcon-512, and the synchronized hash-based signatures (generalized XMSS with target-sum encoding) proposed for Ethereum by Drake et al.~\cite{drake2025hashsig}; the hash-based rows combine the measured size and verification time of their implementation~\cite{hashsig_impl} (lifetime $2^{32}$, on M1) with the reveal structure of the Dilithium2 certificate ($173$ distinct reveals), as coin selection is scheme-independent. Compact certificates beat shipping all signatures and keys by $18$--$20\times$ at $N=4096$. Falcon-512 gives the smallest certificate, at the price of floating-point signing that is hard to implement in constant time; the hash-based signatures give smaller certificates than ML-DSA but are \emph{synchronized}: a key signs at most once per epoch. Compact certificates lose for very small sets (below about $2^6$ signers) and at high thresholds (\cref{sec:thresh-eval}). On L1 the verifier contract dominates every per-reveal cost: Falcon verification is reported at $1.5$--$3.9\times10^6$ gas~\cite{zknox_falcon}, versus $1.3$--$8.4\times10^6$ for an ML-DSA-44 dispute response (\cref{tab:gas}), which affects only the dispute path.
+
+\begin{table}[t]
+\centering
+\caption{Signature-scheme baselines ($N=4096$, log-normal, QROM, $3{,}524$ signers; M3). $^\ast$Composed from components measured on M1 (see text).}
+\label{tab:base}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Scheme & pk / sig (B) & sign / verify (ms) & Cert (MB) & Cert verify (ms) & All sigs + keys (MB)\\
+\midrule
+ML-DSA-44 & 1312 / 2420 & 0.26 / 0.094 & 0.69 & 18.6 & 13.2\\
+ML-DSA-65 & 1952 / 3309 & 1.12 / 0.152 & 0.93 & 29.4 & 18.6\\
+ML-DSA-87 & 2592 / 4627 & 0.85 / 0.250 & 1.27 & 48.1 & 25.5\\
+Dilithium2 (r3) & 1312 / 2420 & 0.41 / 0.076 & 0.69 & 16.2 & 13.2\\
+Dilithium3 (r3) & 1952 / 3293 & 0.74 / 0.129 & 0.89 & 25.5 & 18.5\\
+Dilithium5 (r3) & 2592 / 4595 & 0.71 / 0.216 & 1.30 & 41.2 & 25.4\\
+Falcon-512 & 897 / 666 & 0.23 / 0.039 & 0.31 & 9.4 & 5.5\\
+XMSS-TS, hashing-opt.~\cite{drake2025hashsig} & 52 / 3116 & 0.77 / 0.22 & 0.59$^\ast$ & 40$^\ast$ & 11.2\\
+XMSS-TS, size-opt.~\cite{drake2025hashsig} & 52 / 2092 & 1.55 / 0.38 & 0.42$^\ast$ & 69$^\ast$ & 7.6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Thresholds and Abstention}\label{sec:thresh-eval}
+A higher $\Wp$ raises the stake needed to certify a fraudulent checkpoint, but \cref{alg:cert} needs a signed weight of at least $(1+\delta)\Wp$, which abstention can prevent. \Cref{tab:thresh} reports measured ML-DSA-44 certificates for $\Wp\in\{W/3,W/2,2W/3\}$ and signed fractions from $95\%$ (normal participation) to $45\%$, with the posting cost of an open-all request. \Cref{tab:certshare} simulates $2\times10^4$ epochs per scenario at $N=4096$, in which each honest validator is offline independently with probability $q_{\mathsf{off}}$ and a corrupt coalition of stake $c$ abstains, and reports the share of epochs whose signed weight makes them eligible for certification. The required signed fractions are $36.7\%$, $55\%$ and $73.3\%$.
+
+\begin{table}[t]
+\centering
+\caption{Proven threshold versus signed fraction ($N=4096$, ML-DSA-44, log-normal, M3). Cells: $\kr$; certificate size (MB); open-all posting gas, estimated as $\kr\times1.55\times10^5$ from the two measured postings of \cref{tab:gas} rather than measured per cell. ``--'': not certifiable ($\Ws<1.1\Wp$).}
+\label{tab:thresh}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+$\Wp$ & $95\%$ signed & $85\%$ & $75\%$ & $66.7\%$ & $56.7\%$ & $45\%$\\
+\midrule
+$W/3$ & 173; 0.61; $2.7\times10^7$ & 193; 0.69; $3.0\times10^7$ & 223; 0.73; $3.5\times10^7$ & 260; 0.81; $4.0\times10^7$ & 339; 0.96; $5.2\times10^7$ & 600; 1.43; $9.3\times10^7$\\
+$W/2$ & 281; 0.95; $4.4\times10^7$ & 340; 1.08; $5.3\times10^7$ & 445; 1.28; $6.9\times10^7$ & 627; 1.66; $9.7\times10^7$ & 1428; 2.53; $2.2\times10^8$ & --\\
+$2W/3$ & 509; 1.46; $7.9\times10^7$ & 740; 1.95; $1.1\times10^8$ & 1528; 3.04; $2.4\times10^8$ & -- & -- & --\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Share of epochs that are eligible for certification (signed weight at least $(1+\delta)\Wp$; certificates were not built in this simulation), and mean $\kr$ when eligible, for random offline honest validators ($q_{\mathsf{off}}$) and an abstaining corrupt coalition of stake $c$ ($N=4096$, $2\times10^4$ simulated epochs each).}
+\label{tab:certshare}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$c$ & $q_{\mathsf{off}}$ & mean signed & $\Wp=W/3$ & $\Wp=W/2$ & $\Wp=2W/3$\\
+\midrule
+0 & 0 & $1.00$ & $100\%$; 165 & $100\%$; 260 & $100\%$; 445\\
+0 & 0.1 & $0.90$ & $100\%$; 182 & $100\%$; 307 & $100\%$; 603\\
+0 & 0.2 & $0.80$ & $100\%$; 206 & $100\%$; 384 & $99.995\%$; 1000\\
+0 & 0.3 & $0.70$ & $100\%$; 244 & $100\%$; 542 & $3.1\%$; 1748\\
+$1/3$ & 0 & $0.67$ & $100\%$; 261 & $100\%$; 639 & $0\%$\\
+$1/3$ & 0.1 & $0.60$ & $100\%$; 311 & $99.995\%$; 1027 & $0\%$\\
+$1/3$ & 0.2 & $0.53$ & $100\%$; 385 & $9.0\%$; 1732 & $0\%$\\
+$1/3$ & 0.3 & $0.47$ & $100\%$; 542 & $0\%$ & $0\%$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+
+
+With $\Wp=W/3$, every simulated scenario stays eligible, at up to $3.3\times$ the reveals of full participation. A two-thirds threshold needs $2.7\times$ the reveals of $W/3$ at full participation and is never eligible once a corrupt third abstains; a half threshold survives an abstaining third with up to $10\%$ of honest stake offline. The threshold $\theta$ enters only $\Wp$ and $\kr$, so deployments can choose it; the prototype contract and all other experiments use $W/3$, because finality already assumes $f<1/3$ (\cref{prop:bft}); the other thresholds were evaluated only here.
+
+\subsection{Grinding and Networked Certification}
+\para{Grinding.} The attack of \cref{thm:attack} relies on each fresh root independently covering all coins with probability $\beta^{\kr}\ge(w(C)/\Ws)^{\kr}$, where $w(C)$ is the validly covered weight. With a SHA3-256 coin function of the same form, an adversary covering $w(C)/\Ws\in\{1/2,1/3\}$ re-randomizes its root until all $\kr$ coins are covered. Over $120$--$300$ runs per point, the mean number of trials matches $(\Ws/w(C))^{\kr}$ within two standard errors for $\kr=2$--$12$ and $\kr=2$--$8$, respectively (e.g., $4{,}252$ trials at $\kr=12$ against $4{,}096$ predicted). \Cref{fig:kr}(b) applies the attack to classically parameterized certificates: it caps their security at about $81$ bits for $q=2^{64}$ and $65$ bits for $q=2^{80}$, against the intended $128$, whereas under the QROM rule \cref{thm:qrom} guarantees $\lambda$ bits for the grinding term.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figs/fig_theory.pdf}
+\caption{(a)~Reveals required by the classical and QROM rules. (b)~Security of \emph{classically} parameterized certificates under the attack of \cref{thm:attack} ($\Ws/\Wp=2.55$, $N=2^{16}$); dotted: level $\lambda$ guaranteed by \cref{thm:qrom} under the QROM rule. (c)~Target-slot capture under QPoS-S, with a fixed seed and with seeds steered across epochs (dotted: bound $\pi_{\mathsf{cap}}$ of \cref{prop:late} for $B=0$; diamonds: the simulated adversary of \cref{sec:eval-leader}, which maximizes $c$ rather than capture), and under the runner-up rule (lines: theory; other markers: $4\times10^{5}$ simulated trials each).}
+\label{fig:kr}
+\end{figure}
+
+\para{Networked certification.} An aggregator collects real FIPS~204 ML-DSA-44 signatures over TCP from validators in two worker processes, builds the certificate and sends it to $8$ light clients, under emulated WAN conditions (setup in \cref{S:sec:s-eval}). Over five rounds, the median time from header broadcast until all light clients have verified is $321$, $288$, $408$ and $647$\,ms for $N=128$, $512$, $1024$ and $2048$, and no round exceeded $716$\,ms. Beyond the round trip to the farthest needed region, collection time grows with sequential signature verification at the aggregator ($0.13$\,ms per signature), which parallelizes trivially.
+
+\subsection{Leader Election: Model-Level Simulations}\label{sec:eval-leader}
+We evaluated the score of \cref{eq:score} with SHA3-256 over a per-validator value (a hash of its index), the slot and a fixed seed, for $200$ validators with log-normal stake and $40{,}000$ slots. Win frequencies match stake fractions ($\chi^2=190.8$, $199$ degrees of freedom, $p=0.65$). Sampling the race of \cref{lem:race}, an adversary with $\alpha=0.2$ split into $m\in\{1,2,5,10,50\}$ identities over $2\times10^5$ slots keeps a share between $0.198$ and $0.203$ (standard error $0.0009$), as \cref{lem:race} predicts. The remaining experiments sample the race of \cref{lem:race} directly, checking our derivations rather than an implementation. \Cref{fig:kr}(c) compares target-slot capture. Under the runner-up rule, the simulation (adversary sees both candidate seeds) matches case~(a) of \cref{cor:qrl}, $0.347$ vs.\ $0.348$ at $\alpha=0.3$, and $4$ identities raise it to $0.357$, so Sybil invariance fails. With a fixed QPoS-S seed the probability equals $\alpha$ within sampling error; with seeds steered across epochs it stays below $\pi_{\mathsf{cap}}$ (\cref{prop:late}), within sampling error at $\alpha=0.05$, where the bound is nearly tight. Choosing among $2^c$ epoch seeds ($k=2000$, $c\le12$, although \cref{prop:late} makes $c\ge4$ rare) gains $0.004$--$0.038$ in epoch share, below the bound $\sqrt{c\ln 2/(2k)}$ of \cref{thm:schedule} ($0.013$--$0.046$). A further experiment (\texttt{reveal\_order\_sim.py}) checks \cref{prop:late} and \cref{thm:schedule}, with $300$ honest validators of log-normal stake in its first two parts. More adversarial identities raise $\Pr[c\ge x]$ towards, but not above, $\alpha^x$: at $\alpha=0.3$, $100$ identities give $0.299$, $0.088$, $0.026$ and $0.0077$ for $x=1,\dots,4$ ($10^5$ orders each), against $0.3$, $0.09$, $0.027$ and $0.0081$; a single identity never has $c\ge2$. Over $10^5$ consecutive epochs in which the adversary ($20$ identities) always picks the candidate maximizing the next $c$, $\mathbb E[2^c]$ is $1.14$, $1.42$ and $2.19$ for $\alpha=0.1$, $0.2$ and $0.3$ (bound $\mu$: $1.14$, $1.5$ and $4$), and $c$ never reached $L_t=25$; its capture rate, $0.112$, $0.255$ and $0.442$, is an example, not a worst case (bound $\pi_{\mathsf{cap}}$: $0.112$, $0.265$ and $0.622$). The third part ($30$ adversarial and $70$ equal-stake honest identities, $2\times10^5$ slots) finds slots not guaranteed with frequency $0.300$ and $0.511$ at $\alpha=0.3$ for $B=0$ and $B=1$, against $p_B=0.300$ and $0.514$.
+
+\subsection{Cost on Ethereum: Measured Contracts}\label{sec:gas}
+We implemented the vault and dispute protocol of \cref{sec:design,sec:opf} in Solidity (\texttt{PQVault.sol}, about $330$ lines) on the ZKNOX ML-DSA verifiers~\cite{zknox_dilithium}, with a $35$-line adapter per verifier that accepts an expanded key as calldata, and measured transaction-level gas (EIP-7623~\cite{eip7623}) with Foundry for the NIST-conformant and the packed ZKNOX verifier (\cref{tab:gas}). The test vectors are a real certificate over $N=2^{16}$ positions with $872$ FIPS~204 signatures, which both verifiers accept, and a second certificate in which the corrupt third abstains and $85\%$ of the honest stake signs ($580$ signatures, $\Ws/\Wp=1.697$, $\kr=341$; the earlier version rounded the ratio to $1.70$, which gives $340$). Gas was measured with Foundry~\cite{foundry} (forge~1.5.1, solc~0.8.30, Osaka EVM rules); the packed verifier of the ZKNOX experimental branch uses an external Keccak-f[1600] helper contract. For lazy keys, a $35$-line adapter per verifier exposes the verifier's internal verification on an expanded key given as calldata, with the same parsing and checks as the key-contract path. Of the $N=2^{16}$ positions, $1{,}024$ carry positive weight and the rest weight zero, which $\mathsf{Local}$ never accepts. The signatures come from the ZKNOX reference signer in deterministic mode, for reproducible vectors; the main vectors have $130$ distinct reveals, and the abstention vectors $153$. The $31$ tests per verifier ($27$ at $\kr=193$ and $4$ at $\kr=341$) confirm the state machine.
+They cover rejection on a failing record, reverts on malformed third-party input, the fixed verification gas, the open-all bond and its refunds, chained and stale proposals, ten-checkpoint pipelines at $\kr=193$ and $\kr=341$, and the latest-eligibility case; the online supplement (\cref{S:sec:s-eval}) lists them.
+
+\begin{table}[t]
+\centering
+\caption{Measured L1 gas of \texttt{PQVault} (Foundry; transaction totals under EIP-7623; $\kr=193$, $130$ distinct reveals, $d=16$, unless stated). All operations fit in one transaction except direct verification, which exceeds the $2^{24}$-gas cap~\cite{eip7825} (parentheses: minimum number of transactions), and open-all postings, split for the $128$\,KB mempool limit.}
+\label{tab:gas}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Operation & NIST verifier & Packed verifier\\
+\midrule
+Deposit & $3.5\times10^{4}$ & $3.5\times10^{4}$\\
+Propose checkpoint (computes $M_e$, checks $\kr$) & $3.3\times10^{5}$ & $3.3\times10^{5}$\\
+Propose chained checkpoint ($\mathsf{proposeAfter}$) & $3.2\times10^{5}$ & $3.1\times10^{5}$\\
+Finalize checkpoint & $9.0\times10^{4}$ & $8.9\times10^{4}$\\
+Withdraw (depth-20 proof) & $1.0\times10^{5}$ & $1.0\times10^{5}$\\
+Ten chained checkpoints, per checkpoint (propose + finalize) & $3.6\times10^{5}$ & $3.5\times10^{5}$\\
+\quad same, open-all on every checkpoint, $\kr=193$ / $\kr=341$ & $3.0$ / $5.3\times10^{7}$ & $3.0$ / $5.3\times10^{7}$\\
+\midrule
+Coin challenge & $5.3\times10^{4}$ & $5.4\times10^{4}$\\
+Respond, lazy key ($22.4$\,KB key as calldata, one ML-DSA verification) & $8.4\times10^{6}$ & $1.6\times10^{6}$\\
+Respond, key contract (one ML-DSA verification) & $8.2\times10^{6}$ & $1.3\times10^{6}$\\
+Register a key contract (key-contract mode only, once per key) & $6.8\times10^{6}$ & $6.8\times10^{6}$\\
+Open-all request (with bond $b_O$) & $3.1\times10^{4}$ & $3.1\times10^{4}$\\
+Post all $193$ records ($7$ txs, $0.80$\,MB) & $3.0\times10^{7}$ & $3.0\times10^{7}$\\
+Post all $341$ records, abstention case ($11$ txs, $1.43$\,MB) & $5.3\times10^{7}$ & $5.3\times10^{7}$\\
+\midrule
+Direct verification, all $193$ coins & $1.1\times10^{9}$ (${\ge}\,65$) & $1.8\times10^{8}$ (${\ge}\,11$)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Gas accounting.} \Cref{tab:gas} reports transaction-level gas under EIP-7623~\cite{eip7623}, measured inside Foundry tests, where storage written earlier in a test is warm; the online supplement (\cref{S:sec:s-eval}) gives the formula and the serialization of postings.
+
+\para{Optimistic path.} Accepting a checkpoint costs $3.3\times10^5$ gas to propose and $9.0\times10^4$ to finalize, $4.2\times10^5$ in total; in the ten-checkpoint pipeline it is $3.6\times10^5$ (NIST), as storage stays warm within one Foundry test. Direct verification costs about $2{,}600\times$ (NIST) and $430\times$ (packed) the optimistic path, and its $0.81$\,MB of calldata exceeds the common $128$\,KB mempool limit; extrapolated to the $192$ distinct reveals at $N=2^{16}$, it would cost $1.6\times10^{9}$ and $2.6\times10^{8}$ gas. Even the draft EIP-8051 precompile~\cite{eip8051} would leave direct verification bound by calldata.
+
+\para{Disputes and key registration.} Answering a coin challenge costs one ML-DSA verification, paid by the party in the wrong. With a key contract, each attestor must first deploy its $22.4$\,KB expanded key, at $6.8\times10^6$ gas; for $n$ active validators this is $6.8n\times10^6$ gas at setup and again at every key rotation, $7.0\times10^9$ gas for the $1{,}024$ active validators of our vectors and $4.5\times10^{11}$ gas (with $1.5$\,GB of contract code) if all $65{,}536$ positions were active. Lazy keys remove this cost: key expansion and hashing happen off chain, the vault stores only $\Ratt$ and checks, per dispute, that the supplied key hashes to $\eta_i$, and neither registration nor rotation needs a separate L1 transaction, because a new key only changes $\Ratt^{e+1}$. The price is $0.2$--$0.3\times10^6$ more gas per dispute response, for the key's calldata.
+
+\para{384-bit commitments on L1.} A component benchmark (\texttt{H384Bench.t.sol}) runs each width-dependent part of a dispute response with Keccak-256 and with $\Hash_{384}$ (\cref{sec:rule}) on the same data. A 384-bit response costs about $7.4\times10^4$ more gas ($8.5\times10^6$ NIST, $1.7\times10^6$ packed), a withdrawal about $2.1\times10^4$ more, and three more storage slots add about $6.6\times10^4$ gas per proposal; postings grow by about $32\%$, and the lifetime target needs $\kr=208$ instead of $193$. We have not implemented a full 384-bit vault, so the resulting overheads are estimates derived from measured components, not measured system overheads: about $15\%$ on the optimistic path, less than $5\%$ per coin-challenge response, and about $40\%$ per open-all posting. The online supplement (\cref{S:sec:s-eval}) gives the component costs.
+
+\para{Open-all and multiple checkpoints.} Posting all records costs the relayer $3.0\times10^7$ gas at $\kr=193$ and $5.3\times10^7$ at $\kr=341$, about $1.55\times10^5$ gas per record, set almost entirely by the calldata floor. Over ten chained checkpoints proposed once per day, the relayer paid $3.6\times10^6$ gas in total without disputes ($3.5\times10^6$ with the packed verifier), and $3.0\times10^8$ at $\kr=193$ and $5.3\times10^8$ at $\kr=341$ with an open-all request on every checkpoint; claim transactions are not included. Every posting completed within the open-all deadline, so each checkpoint finalized exactly $168$ hours after its proposal and the last one $384$ hours after the first proposal, and all ten open-all bonds were credited to the relayer. A user whose withdrawal is in checkpoint $e$ can withdraw once it finalizes, so in this pipeline every user waits $T_{\mathsf{ch}}$ after the proposal of its checkpoint, plus the time until that proposal (\cref{sec:e2e-eval}). Only one open-all request is allowed per proposal, and $\Delta_{\mathsf{post}}$ runs from the completed posting: a request just before the challenge deadline and a posting at its $1$-day deadline move the challenge deadline from $7$ to $10$ days, and a coin challenge just before that, answered at its deadline, makes the proposal eligible for finalization after $11$ days, as the latest-eligibility test confirms. These are eligibility times; actual payment also needs the parent's finalization and the inclusion of $\mathsf{finalize}$ and $\mathsf{withdraw}$.
+
+\subsection{Sidechain: QPoS-S/BFT Under Network Delay and Faults}\label{sec:sidechain-eval}
+To evaluate QPoS-S/BFT under realistic network conditions, we built a discrete-event simulator (\texttt{bft\_sim.py}) of the protocol of \cref{sec:bft}. It places $n=100$--$400$ validators with log-normal stake in five regions with one-way latencies of $1$--$160$\,ms, $10\%$ jitter and heavy-tailed delays, scales all delays by $1$--$8\times$, verifies every vote at its receiver ($0.13$\,ms on one core), and models offline, silent and censoring validators and a denial-of-service budget $B$. Configurations with $n=100$ run $2{,}000$ heights (one epoch), and those with $n=200$ and $400$ run $1{,}000$. Blocks are assumed full, and a transaction is final at the commit of the first honest block proposed after it arrives; there is no capacity-limited queue, so throughput figures are nominal capacities, not throughput achieved at the reported latencies. The simulator models neither equivocation nor locking, which affect safety but not the timing measured here. The online supplement (\cref{S:sec:s-eval}) gives the full model.
+
+
+
+
+\begin{table}[t]
+\centering
+\caption{QPoS-S/BFT simulation, selected configurations ($2{,}000$ heights; $1{,}000$ for $n=200$ and $400$). Throughput: nominal capacity with full blocks. ``1-slot'': heights committed within one slot of their start; finality: transaction arrival to commit; download: per validator, blocks and votes.}
+\label{tab:bft}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Configuration & 1-slot & Rounds & \makecell{Finality (s)\\median / p99} & \makecell{Throughput\\(tx/s)} & \makecell{Honest\\blocks} & \makecell{Download\\(Mbps)} & \makecell{Vote checks\\(ms/height)}\\
+\midrule
+$n=100$, no faults & $100\%$ & 1.00 & 2.7 / 4.6 & 96 & $100\%$ & 3.0 & 26\\
+$10\%$ offline & $99.2\%$ & 1.12 & 2.8 / 7.1 & 96 & $100\%$ & 3.0 & 26\\
+$20\%$ offline & $95.6\%$ & 1.25 & 2.9 / 12.3 & 96 & $100\%$ & 2.9 & 24\\
+$20\%$ offline, delays $\times4$ & $87.5\%$ & 1.24 & 3.7 / 12.1 & 96 & $100\%$ & 2.9 & 24\\
+$20\%$ offline, delays $\times8$ & $54.3\%$ & 1.57 & 5.0 / 16.8 & 89 & $100\%$ & 2.9 & 30\\
+$\alpha=0.2$ silent, $10\%$ offline & $90.6\%$ & 1.44 & 3.2 / 16.5 & 96 & $100\%$ & 2.9 & 23\\
+\quad same, $B=1$ & $54.6\%$ & 2.70 & 4.3 / 30.8 & 58 & $100\%$ & 2.2 & 43\\
+$\alpha=0.2$ censoring, $10\%$ offline & $99.4\%$ & 1.12 & 3.3 / 13.3 & 75 & $78\%$ & 2.6 & 26\\
+\quad same, $B=1$ & $90.2\%$ & 1.89 & 4.0 / 22.0 & 58 & $60\%$ & 2.9 & 43\\
+$\alpha=0.3$ censoring, $B=1$ & $100\%$ & 1.71 & 5.1 / 30.2 & 46 & $48\%$ & 2.7 & 44\\
+$n=400$, $10\%$ offline, delays $\times4$ & $97.3\%$ & 1.11 & 3.6 / 8.2 & 96 & $100\%$ & 6.0 & 102\\
+$n=100$, $2$\,MB blocks, delays $\times4$ & $100\%$ & 1.00 & 3.7 / 5.6 & 193 & $100\%$ & 5.0 & 26\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\Cref{fig:bft,tab:bft} show the results.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{figs/fig_bft.pdf}
+\caption{QPoS-S/BFT simulation ($n=100$, $4$-second slots, $1$\,MB blocks). (a)~Fraction of heights committed within one slot of their start; (b)~time from a transaction's arrival until its block is committed (solid: median; dashed: 99th percentile), versus a scale factor on all network delays.}
+\label{fig:bft}
+\end{figure} \emph{Single-slot finality is the common case.} Without faults, every height commits in its first round, $0.56$\,s after it starts at nominal delays and $2.1$\,s at $8\times$ the delays. With $20\%$ of validators offline, $95.6\%$ of heights commit within one slot at nominal delays and $87.5\%$ at $4\times$; the others need further rounds because their first-ranked proposer is offline. A slower height delays the schedule but never leaves a block unfinalized (\cref{sec:bft}), and in all configurations the modeled inclusion check (an honest block, proposed after the reveal was sent, committed within its sub-window) succeeded for every window: $26$ windows for $n=100$ and $19$ for $n=200$ and $400$. \emph{Delay and offline validators interact.} At $8\times$ the delays with $20\%$ offline, quorums need almost all online validators and the propose timeout is too short for the farthest regions, so only $54\%$ of heights commit within one slot and the chain falls about $11$ minutes per epoch behind schedule. We expect longer timeouts or slots to restore single-slot finality at the price of latency, but did not simulate them. \emph{Adversaries.} A silent adversary with $20\%$ of the stake, plus $10\%$ offline, leaves just over two thirds online; heights still commit, mostly in the first round. Adding a denial-of-service budget of one honest proposer per height ($B=1$) raises the mean number of rounds to $2.7$ and the 99th percentile of finality to $31$\,s. A censoring adversary's empty blocks lower throughput in proportion to its share of committed blocks, but every honest transaction is still finalized, within $13$--$30$\,s at the 99th percentile. \emph{Throughput and overhead.} Nominal capacity is set by the block size: $96$ transfers per second with $1$\,MB blocks and $193$ with $2$\,MB blocks, every $4$\,s. Each validator verifies $2n$ votes per round, $26$\,ms per height at $n=100$ and $104$\,ms at $n=400$, and downloads $3$--$6$\,Mbps. All-to-all votes grow linearly in $n$; larger committees would need vote aggregation or subcommittees, which compact certificates, built for L1 verification, do not provide.
+
+\subsection{End-to-End Latency and Throughput}\label{sec:e2e-eval}
+A withdrawal passes through sidechain finality ($2.7$--$5.1$\,s median, \cref{tab:bft}; we charge $5$\,s), the rest of the current epoch, certification ($0.7$\,s), L1 inclusion of the proposal, the challenge period $T_{\mathsf{ch}}$, and L1 inclusion of $\mathsf{finalize}$ and $\mathsf{withdraw}$ ($24$\,s each). Simulating $2\times10^5$ withdrawals at uniform times with $T_{\mathsf{ch}}=7$ days and no disputes, the median wait with chained proposals is $7.02$, $7.05$, $7.13$ and $7.50$ days for modeled checkpoint intervals of $1$, $2.2$ (one epoch), $6$ and $24$ hours (maxima $7.04$--$8.00$ days): $T_{\mathsf{ch}}$ plus on average half the interval. With one pending proposal at a time, the median would be $10.5$ days, up to $14$. With disputes, a proposal becomes \emph{eligible} for finalization at most $4$ days later; this bounds eligibility, not payment, which also needs $\mathsf{finalize}$ and $\mathsf{withdraw}$ to be submitted and included. Deposits are credited after L1 finality (about $13$ minutes).
+
+\para{Choosing $T_{\mathsf{ch}}$.} The challenge period must exceed a watcher's checking time plus the time for which L1 block producers could exclude its challenge (\cref{thm:opf}). Checking takes about $20$\,ms, so $T_{\mathsf{ch}}$ is set by censorship resistance: $7$ days follows optimistic rollups~\cite{kalodner2018arbitrum}, to outlast a censorship attack and allow a social response. Shorter periods trade security for latency: $T_{\mathsf{ch}}=1$ day gives a median wait of about $1.05$ days, but a coalition able to censor a challenge for a day could then finalize a fraudulent checkpoint if the committee assumption also fails. Since a withdrawal leaf names a fixed recipient, an issued leaf cannot be sold on L1; a user who needs a fast exit can instead name a liquidity provider as recipient when withdrawing on the sidechain, in exchange for an immediate payment from the provider, which the user must trust unless that payment is atomic on the sidechain. The sidechain's nominal capacity is $96$--$193$ transfers per second (\cref{tab:bft}), and at $1.0\times10^5$ gas per withdrawal, every $3\times10^7$ gas of L1 block space carries $300$ exits.
+
+\subsection{Break-Even Against PQ Smart Accounts}\label{sec:breakeven}
+We compare L1 gas for the same user workload: a user who makes $m$ PQ-authorized operations and then exits to an L1 address. A PQ smart account pays one ML-DSA verification per operation, about $mG_{\mathsf{sa}}$ in total (plus a one-time key upload that we omit), with the measured dispute-response gas $G_{\mathsf{sa}}\approx1.3$--$8.2\times10^6$ (packed, NIST; \cref{tab:gas}) as a proxy. A PQ-Vault user pays a deposit ($G_{\mathsf{dep}}=3.5\times10^4$) and an exit ($G_{\mathsf{wd}}=1.0\times10^5$) on L1, makes the $m$ operations on the sidechain at no L1 cost, and shares the checkpoint cost $C\approx4.1\times10^5$ gas (proposal plus finalization) with the $n$ users who exit in the same checkpoint. PQ-Vault is cheaper on L1 when $G_{\mathsf{dep}}+G_{\mathsf{wd}}+C/n<mG_{\mathsf{sa}}$. For the least favorable case $m=1$, this holds when $n>C/(G_{\mathsf{sa}}-G_{\mathsf{wd}}-G_{\mathsf{dep}})$, i.e., $n\ge1$ for both verifiers ($0.35$ and $0.05$); for $m>1$ the advantage grows linearly in $m$. If every checkpoint suffered an open-all request whose posting were counted against PQ-Vault (the bond charges it to the requester), $C\approx3.0\times10^7$ and $n\ge26$ (packed) or $n\ge4$ (NIST) at $m=1$. These are conditional, L1-only estimates per exit. They omit setup costs and the cost of running validators, watchers and relayers, which depends on the deployment and has no L1 gas equivalent; \cref{sec:sidechain-eval} gives its resource side ($3$--$6$\,Mbps and $26$--$104$\,ms of vote verification per $4$-second height per validator).
+
+Native PQ accounts would change the comparison: the draft EIP-8164 prices the ML-DSA verification of a native transaction at $5\times10^4$ gas~\cite{eip8164}; with the $21{,}000$-gas base and the $2{,}420$-byte signature as ordinary calldata (about $3.9\times10^4$ gas), a native transfer would cost about $1.1\times10^5$ gas, comparable to a PQ-Vault exit, so the draft does not establish which is cheaper for a single L1 operation, while PQ-Vault keeps its advantage for activity that stays on the sidechain. We do not compare quantitatively with other PQ sidechains: the PQ sidechain design of~\cite{myeprint} accepts checkpoints on L1 through a pairing-based SNARK, which is not PQ on the acceptance path (\cref{prop:snark}), and we know of no other PQ sidechain for Ethereum that reports L1 acceptance costs. In exchange for its lower L1 cost, PQ-Vault adds trust (a committee with less than a third corrupt stake and one honest watcher), a seven-day exit, and the operating cost of the sidechain.
+
+
+\section{Discussion}\label{sec:discussion}
+
+\para{Scope: what PQ-Vault assumes of Ethereum.}\label{sec:scope} The introduction states the scope (\cref{asm:l1}). Of the situations in which it holds, the last, a hard fork that restores consensus and preserves contract state~\cite{buterin2024emergency}, changes L1, but vault balances remain spendable only through PQ predicates and need no special recovery, whereas EOAs do. ``Unmodified Ethereum'' therefore describes what PQ-Vault requires of Ethereum for account migration; it does not claim that Ethereum's consensus is quantum-safe. For the same reason, validators credit deposits from full L1 nodes, not from BLS-based light clients, and \cref{asm:l1} also bounds censorship, which sets $T_{\mathsf{ch}}$ (\cref{sec:e2e-eval}).
+
+\para{Fast quantum attackers and \cref{asm:slow}.}\label{sec:fast} Babbush et al.~\cite{babbush2026securing} estimate roughly nine minutes per secp256k1 key for a primed fast-clock CRQC, and Jin et al.~\cite{jin2026correctable} measure a median mempool wait of $19.1$ minutes for enrollment transactions in a simulated mass migration with a $1$\,gwei fee cap; this is a congestion scenario, not a typical Ethereum inclusion time, which is one to a few blocks for transactions that pay the market fee. If such a machine exists while transactions wait that long, \cref{asm:slow} fails for transactions submitted through the public mempool. Its role differs by transaction. \emph{Deposits and initial bindings} expose the depositor's key. A fast attacker could replace a pending deposit with its own transaction spending the same EOA: the on-spend attack of~\cite{babbush2026securing}, which affects every EOA that moves funds after Q-day; PQ-Vault protects funds deposited before the attacker can act, and \cref{prop:impossible} shows that nothing outside L1 can do better for funds left in an EOA. \emph{Challenges, open-all requests and timeouts} are the safety-critical transactions. A fast attacker who recovers a watcher's key while its challenge is pending could replace the challenge with a transaction of the same nonce and so suppress it. The watcher has three defences. It can send several challenges in parallel from fresh EOAs, since anyone may challenge and the first included one counts, so the attacker must break every attempt within its inclusion time for $7$ days. It can submit privately to block builders, which must then be trusted not to leak the signed transaction in time but cannot change it. Or it can use a PQ smart account, which removes \cref{asm:slow} for the watcher at one extra ML-DSA verification per challenge. We use our measured dispute-response gas, $1.3$--$8.2\times10^6$ with today's verifiers (about $0.1$--$0.8$ ETH at $100$\,gwei), as a proxy for this extra cost; it is not the measured total gas of a smart-account transaction, which adds the account's own logic. Under the draft EIP-8164 the verification costs $5\times10^4$ gas. \emph{Relayer transactions} (proposals, responses, postings) affect only liveness and the relayer's bond. A relayer whose key is recovered can lose its bond, and another relayer can re-propose; a PQ smart account removes this risk at the same extra cost per transaction, paid for each proposal, finalization and, under an open-all request, each of the $7$--$11$ postings. \Cref{asm:slow} is therefore needed for safety only through the watcher's challenge, which a single watcher with a PQ smart account removes. With native PQ accounts (EIP-8141 or EIP-8164), it disappears at the cost of a native PQ transaction.
+
+\para{Data availability, bonds and relayer incentives.}\label{sec:incentives} Withholding blob data cannot cause a false acceptance, and blob (KZG) commitments are never on the acceptance path (\cref{sec:opf,prop:snark}). With bonds set for a gas-price ceiling as in \cref{sec:opf}, an open-all request costs the requester the relayer's posting cost; our pipeline shows that the contract pays as specified, not net reimbursement at every gas price. The remaining liveness cost is time: one late request per proposal moves its eligibility from $7$ to $10$ days, and to $11$ with a coin challenge after it (\cref{sec:gas}), and an honest watcher facing a withholding relayer must lock $b_O$ until the rejection. Any depositor can watch at about $20$\,ms of verification per checkpoint. A full incentive analysis, including relayer fees and slashing (\cref{sec:slashing}), is left open.
+
+\para{Public leader schedule.}\label{sec:schedule-disc} QPoS-S publishes each epoch's leaders when the seed is final, which the quantum proof of \cref{thm:fresh} needs but which exposes leaders in advance. Fallback proposers limit the damage to slots that are not guaranteed (\cref{thm:schedule,cor:real}), at the cost in rounds shown in \cref{tab:bft}. Instant adaptive corruption is outside our model, and hidden schedules through a PQ VRF or secret leader election are left open.
+
+\para{Limitations.}\label{sec:limits} The sidechain is simulated, not deployed; the simulation omits equivocation, locking and bandwidth contention, and exchanges votes all-to-all. The network experiment emulates WAN latency on shared cores; gas was measured in a local Foundry EVM. The prototype does not implement the binding registry, the canary, L1 slashing, or the 384-bit vault, whose on-chain cost we measured by components. Our bounds hold in the QROM, with ML-DSA's internal hash modeled as an independent oracle, and the 256-bit vault's commitment term limits its full bound as \cref{tab:budget} shows. Natural next steps are a fully succinct PQ acceptance path through a transparent, hash-based proof of certificate verification, which the STARK seed proofs of~\cite{jin2026correctable} ($190$\,KB, $111$\,s to prove) suggest is becoming practical, a formally verified vault and a geo-distributed deployment.
+
+\section{Concluding Remarks}\label{sec:conclusion}
+Protecting Ethereum assets against quantum adversaries without changing Ethereum's rules is possible only for escrowed assets, and only if every predicate on the release path is PQ. PQ-Vault achieves this with quantum-secure compact certificates, a steering-resistant PQ election with BFT finality and single-reveal fraud proofs, at about a third more certificate size than classical parameters, about $4\times10^5$ gas per checkpoint, no per-validator key registration, and a seven-day exit. It protects escrowed value today and complements Ethereum's planned migration, whose native PQ accounts would also free its watchers and relayers from \cref{asm:slow}.
+
+
+\begin{acks}
+We thank Saeid Yazdinejad for his simulation work on the design of~\cite{myeprint}.
+\end{acks}
+
+%%% -*-BibTeX-*-
+%%% Do NOT edit. File created by BibTeX with style
+%%% ACM-Reference-Format-Journals [18-Jan-2012].
+
+\begin{thebibliography}{57}
+
+%%% ====================================================================
+%%% NOTE TO THE USER: you can override these defaults by providing
+%%% customized versions of any of these macros before the \bibliography
+%%% command.  Each of them MUST provide its own final punctuation,
+%%% except for \shownote{} and \showURL{}.  The latter does
+%%% not use final punctuation, in order to avoid confusing it with
+%%% the Web address.
+%%%
+%%% To suppress output of a particular field, define its macro to expand
+%%% to an empty string, or better, \unskip, like this:
+%%%
+%%% \newcommand{\showURL}[1]{\unskip}   % LaTeX syntax
+%%%
+%%% \def \showURL #1{\unskip}           % plain TeX syntax
+%%%
+%%% ====================================================================
+
+\ifx \showCODEN    \undefined \def \showCODEN     #1{\unskip}     \fi
+\ifx \showISBNx    \undefined \def \showISBNx     #1{\unskip}     \fi
+\ifx \showISBNxiii \undefined \def \showISBNxiii  #1{\unskip}     \fi
+\ifx \showISSN     \undefined \def \showISSN      #1{\unskip}     \fi
+\ifx \showLCCN     \undefined \def \showLCCN      #1{\unskip}     \fi
+\ifx \shownote     \undefined \def \shownote      #1{#1}          \fi
+\ifx \showarticletitle \undefined \def \showarticletitle #1{#1}   \fi
+\ifx \showURL      \undefined \def \showURL       {\relax}        \fi
+% The following commands are used for tagged output and should be
+% invisible to TeX
+\providecommand\bibfield[2]{#2}
+\providecommand\bibinfo[2]{#2}
+\providecommand\natexlab[1]{#1}
+\providecommand\showeprint[2][]{arXiv:#2}
+\makeatletter
+\@ifundefined{NAT@parse@date}{}{\let\NAT@parse@date@orig\NAT@parse@date}
+\@ifundefined{NAT@parse@date}{}{\def\NAT@parse@date#1#2#3#4#5#6@@{\NAT@parse@date@orig#1#2#3#4#5#6@@\def\NAT@tempyear{0000}\def\NAT@tempexlab{{?}}\ifx\NAT@year\NAT@tempyear\ifx\NAT@exlab\NAT@tempexlab\def\NAT@date{[n.\,d.]}\else\edef\NAT@date{[n.\,d.]\NAT@exlab}\fi\fi}}
+\makeatother
+
+\bibitem[{Abelian Foundation}(2019)]%
+        {abelian_website}
+\bibfield{author}{\bibinfo{person}{{Abelian Foundation}}.}
+  \bibinfo{year}{2019}\natexlab{}.
+\newblock \bibinfo{title}{Abelian: A Quantum-Resistant Cryptocurrency}.
+\newblock \bibinfo{howpublished}{\url{https://www.abelianfoundation.org}}.
+\newblock
+
+
+\bibitem[Aggarwal et~al\mbox{.}(2018)]%
+        {aggarwal2018quantum}
+\bibfield{author}{\bibinfo{person}{Divesh Aggarwal}, \bibinfo{person}{Gavin~K.
+  Brennen}, \bibinfo{person}{Troy Lee}, \bibinfo{person}{Miklos Santha}, {and}
+  \bibinfo{person}{Marco Tomamichel}.} \bibinfo{year}{2018}\natexlab{}.
+\newblock \showarticletitle{Quantum Attacks on {Bitcoin}, and How to Protect
+  Against Them}.
+\newblock \bibinfo{journal}{\emph{Ledger}}  \bibinfo{volume}{3}
+  (\bibinfo{date}{Oct.} \bibinfo{year}{2018}).
+\newblock
+\href{https://doi.org/10.5195/ledger.2018.127}{doi:\nolinkurl{10.5195/ledger.2018.127}}
+
+
+\bibitem[{Algorand Foundation}(2022)]%
+        {algorand_stateproofs}
+\bibfield{author}{\bibinfo{person}{{Algorand Foundation}}.}
+  \bibinfo{year}{2022}\natexlab{}.
+\newblock \bibinfo{title}{State Proofs}.
+\newblock \bibinfo{howpublished}{Algorand developer documentation,
+  \url{https://developer.algorand.org/docs/get-details/stateproofs/}}.
+\newblock
+
+
+\bibitem[Babbush et~al\mbox{.}(2026)]%
+        {babbush2026securing}
+\bibfield{author}{\bibinfo{person}{Ryan Babbush}, \bibinfo{person}{Adam
+  Zalcman}, \bibinfo{person}{Craig Gidney}, \bibinfo{person}{Michael
+  Broughton}, \bibinfo{person}{Tanuj Khattar}, \bibinfo{person}{Hartmut Neven},
+  \bibinfo{person}{Thiago Bergamaschi}, \bibinfo{person}{Justin Drake}, {and}
+  \bibinfo{person}{Dan Boneh}.} \bibinfo{year}{2026}\natexlab{}.
+\newblock \showarticletitle{Securing Elliptic Curve Cryptocurrencies against
+  Quantum Vulnerabilities: Resource Estimates and Mitigations}.
+\newblock \bibinfo{journal}{\emph{PRX Quantum}}  \bibinfo{volume}{7}
+  (\bibinfo{year}{2026}), \bibinfo{pages}{031001}.
+\newblock
+\href{https://doi.org/10.1103/j3xf-bw18}{doi:\nolinkurl{10.1103/j3xf-bw18}}
+
+
+\bibitem[Ben-Sasson et~al\mbox{.}(2016)]%
+        {bcs2016}
+\bibfield{author}{\bibinfo{person}{Eli Ben-Sasson}, \bibinfo{person}{Alessandro
+  Chiesa}, {and} \bibinfo{person}{Nicholas Spooner}.}
+  \bibinfo{year}{2016}\natexlab{}.
+\newblock \showarticletitle{Interactive Oracle Proofs}. In
+  \bibinfo{booktitle}{\emph{Theory of Cryptography Conference (TCC)}}
+  \emph{(\bibinfo{series}{LNCS}, Vol.~\bibinfo{volume}{9986})}.
+  \bibinfo{pages}{31--60}.
+\newblock
+
+
+\bibitem[Bennett et~al\mbox{.}(1997)]%
+        {bbbv1997}
+\bibfield{author}{\bibinfo{person}{Charles~H. Bennett}, \bibinfo{person}{Ethan
+  Bernstein}, \bibinfo{person}{Gilles Brassard}, {and} \bibinfo{person}{Umesh
+  Vazirani}.} \bibinfo{year}{1997}\natexlab{}.
+\newblock \showarticletitle{Strengths and Weaknesses of Quantum Computing}.
+\newblock \bibinfo{journal}{\emph{SIAM J. Comput.}} \bibinfo{volume}{26},
+  \bibinfo{number}{5} (\bibinfo{year}{1997}), \bibinfo{pages}{1510--1523}.
+\newblock
+
+
+\bibitem[Bernstein(2009)]%
+        {bernstein2009collisions}
+\bibfield{author}{\bibinfo{person}{Daniel~J. Bernstein}.}
+  \bibinfo{year}{2009}\natexlab{}.
+\newblock \showarticletitle{Cost Analysis of Hash Collisions: Will Quantum
+  Computers Make {SHARCS} Obsolete?}. In \bibinfo{booktitle}{\emph{SHARCS'09
+  Workshop Record}}. \bibinfo{pages}{105--116}.
+\newblock
+
+
+\bibitem[Boneh et~al\mbox{.}(2011)]%
+        {boneh2011qrom}
+\bibfield{author}{\bibinfo{person}{Dan Boneh}, \bibinfo{person}{{\"O}zg{\"u}r
+  Dagdelen}, \bibinfo{person}{Marc Fischlin}, \bibinfo{person}{Anja Lehmann},
+  \bibinfo{person}{Christian Schaffner}, {and} \bibinfo{person}{Mark Zhandry}.}
+  \bibinfo{year}{2011}\natexlab{}.
+\newblock \showarticletitle{Random Oracles in a Quantum World}. In
+  \bibinfo{booktitle}{\emph{Advances in Cryptology -- ASIACRYPT 2011}}
+  \emph{(\bibinfo{series}{LNCS}, Vol.~\bibinfo{volume}{7073})}.
+  \bibinfo{pages}{41--69}.
+\newblock
+
+
+\bibitem[Brassard et~al\mbox{.}(1998)]%
+        {bht1998}
+\bibfield{author}{\bibinfo{person}{Gilles Brassard}, \bibinfo{person}{Peter
+  H{\o}yer}, {and} \bibinfo{person}{Alain Tapp}.}
+  \bibinfo{year}{1998}\natexlab{}.
+\newblock \showarticletitle{Quantum Cryptanalysis of Hash and Claw-Free
+  Functions}. In \bibinfo{booktitle}{\emph{LATIN'98: Theoretical Informatics}}
+  \emph{(\bibinfo{series}{LNCS}, Vol.~\bibinfo{volume}{1380})}.
+  \bibinfo{publisher}{Springer}, \bibinfo{pages}{163--169}.
+\newblock
+
+
+\bibitem[Buchman et~al\mbox{.}(2018)]%
+        {buchman2018tendermint}
+\bibfield{author}{\bibinfo{person}{Ethan Buchman}, \bibinfo{person}{Jae Kwon},
+  {and} \bibinfo{person}{Zarko Milosevic}.} \bibinfo{year}{2018}\natexlab{}.
+\newblock \bibinfo{title}{The Latest Gossip on {BFT} Consensus}.
+\newblock \bibinfo{howpublished}{arXiv:1807.04938}.
+\newblock
+
+
+\bibitem[Buterin(2024)]%
+        {buterin2024emergency}
+\bibfield{author}{\bibinfo{person}{Vitalik Buterin}.}
+  \bibinfo{year}{2024}\natexlab{}.
+\newblock \bibinfo{title}{How to Hard-Fork to Save Most Users' Funds in a
+  Quantum Emergency}.
+\newblock \bibinfo{howpublished}{Ethereum Research forum,
+  \url{https://ethresear.ch/t/18901}}.
+\newblock
+
+
+\bibitem[Buterin et~al\mbox{.}(2026)]%
+        {eip8141}
+\bibfield{author}{\bibinfo{person}{Vitalik Buterin},
+  \bibinfo{person}{lightclient}, \bibinfo{person}{Felix Lange},
+  \bibinfo{person}{Yoav Weiss}, {et~al\mbox{.}}}
+  \bibinfo{year}{2026}\natexlab{}.
+\newblock \bibinfo{title}{{EIP-8141}: Frame Transaction}.
+\newblock \bibinfo{howpublished}{Ethereum Improvement Proposals, draft,
+  \url{https://eips.ethereum.org/EIPS/eip-8141}, accessed 24 December 2026}.
+\newblock
+
+
+\bibitem[Buterin et~al\mbox{.}(2024)]%
+        {eip7702}
+\bibfield{author}{\bibinfo{person}{Vitalik Buterin}, \bibinfo{person}{Sam
+  Wilson}, \bibinfo{person}{Ansgar Dietrichs}, {and}
+  \bibinfo{person}{{lightclient}}.} \bibinfo{year}{2024}\natexlab{}.
+\newblock \bibinfo{title}{{EIP-7702}: Set Code for {EOAs}}.
+\newblock \bibinfo{howpublished}{Ethereum Improvement Proposals, no. 7702,
+  \url{https://eips.ethereum.org/EIPS/eip-7702}}.
+\newblock
+
+
+\bibitem[Chaidos and Kiayias(2025)]%
+        {chaidos2021mithril}
+\bibfield{author}{\bibinfo{person}{Pyrros Chaidos} {and}
+  \bibinfo{person}{Aggelos Kiayias}.} \bibinfo{year}{2025}\natexlab{}.
+\newblock \showarticletitle{Mithril: Stake-Based Threshold Multisignatures}. In
+  \bibinfo{booktitle}{\emph{Proc. CANS 2024}} \emph{(\bibinfo{series}{LNCS},
+  Vol.~\bibinfo{volume}{14905})}. \bibinfo{pages}{239--263}.
+\newblock
+
+
+\bibitem[Chiesa et~al\mbox{.}(2019)]%
+        {chiesa2019qrom}
+\bibfield{author}{\bibinfo{person}{Alessandro Chiesa}, \bibinfo{person}{Peter
+  Manohar}, {and} \bibinfo{person}{Nicholas Spooner}.}
+  \bibinfo{year}{2019}\natexlab{}.
+\newblock \showarticletitle{Succinct Arguments in the Quantum Random Oracle
+  Model}. In \bibinfo{booktitle}{\emph{Theory of Cryptography Conference
+  (TCC)}} \emph{(\bibinfo{series}{LNCS}, Vol.~\bibinfo{volume}{11892})}.
+  \bibinfo{pages}{1--29}.
+\newblock
+
+
+\bibitem[Coratger et~al\mbox{.}(2026)]%
+        {eip8450}
+\bibfield{author}{\bibinfo{person}{Thomas Coratger},
+  \bibinfo{person}{Kevaundray Wedderburn}, \bibinfo{person}{Tom Wambsgans},
+  {and} \bibinfo{person}{Justin Drake}.} \bibinfo{year}{2026}\natexlab{}.
+\newblock \bibinfo{title}{{EIP-8450}: Post-Quantum Consensus Key Registry}.
+\newblock \bibinfo{howpublished}{Ethereum Improvement Proposals, draft,
+  \url{https://eips.ethereum.org/EIPS/eip-8450}}.
+\newblock
+
+
+\bibitem[David et~al\mbox{.}(2018)]%
+        {david2018praos}
+\bibfield{author}{\bibinfo{person}{Bernardo David}, \bibinfo{person}{Peter
+  Ga{\v{z}}i}, \bibinfo{person}{Aggelos Kiayias}, {and}
+  \bibinfo{person}{Alexander Russell}.} \bibinfo{year}{2018}\natexlab{}.
+\newblock \showarticletitle{Ouroboros {Praos}: An Adaptively-Secure,
+  Semi-Synchronous Proof-of-Stake Blockchain}. In
+  \bibinfo{booktitle}{\emph{Advances in Cryptology -- EUROCRYPT 2018}}
+  \emph{(\bibinfo{series}{LNCS}, Vol.~\bibinfo{volume}{10821})}.
+  \bibinfo{pages}{66--98}.
+\newblock
+
+
+\bibitem[Dolev et~al\mbox{.}(2024)]%
+        {cryptoeprint:2020/205}
+\bibfield{author}{\bibinfo{person}{Shlomi Dolev}, \bibinfo{person}{Bingyong
+  Guo}, \bibinfo{person}{Jianyu Niu}, {and} \bibinfo{person}{Ziyu Wang}.}
+  \bibinfo{year}{2024}\natexlab{}.
+\newblock \showarticletitle{{SodsBC}: A Post-Quantum by Design Asynchronous
+  Blockchain Framework}.
+\newblock \bibinfo{journal}{\emph{IEEE Transactions on Dependable and Secure
+  Computing}} \bibinfo{volume}{21}, \bibinfo{number}{1} (\bibinfo{year}{2024}),
+  \bibinfo{pages}{47--62}.
+\newblock
+
+
+\bibitem[Don et~al\mbox{.}(2019)]%
+        {don2019fs}
+\bibfield{author}{\bibinfo{person}{Jelle Don}, \bibinfo{person}{Serge Fehr},
+  \bibinfo{person}{Christian Majenz}, {and} \bibinfo{person}{Christian
+  Schaffner}.} \bibinfo{year}{2019}\natexlab{}.
+\newblock \showarticletitle{Security of the {Fiat--Shamir} Transformation in
+  the Quantum Random-Oracle Model}. In \bibinfo{booktitle}{\emph{Advances in
+  Cryptology -- CRYPTO 2019}} \emph{(\bibinfo{series}{LNCS},
+  Vol.~\bibinfo{volume}{11693})}. \bibinfo{pages}{356--383}.
+\newblock
+
+
+\bibitem[Drake et~al\mbox{.}(2025)]%
+        {drake2025hashsig}
+\bibfield{author}{\bibinfo{person}{Justin Drake}, \bibinfo{person}{Dmitry
+  Khovratovich}, \bibinfo{person}{Mikhail Kudinov}, {and}
+  \bibinfo{person}{Benedikt Wagner}.} \bibinfo{year}{2025}\natexlab{}.
+\newblock \showarticletitle{Hash-Based Multi-Signatures for Post-Quantum
+  {Ethereum}}.
+\newblock \bibinfo{journal}{\emph{IACR Communications in Cryptology}}
+  \bibinfo{volume}{2}, \bibinfo{number}{1} (\bibinfo{date}{April}
+  \bibinfo{year}{2025}).
+\newblock
+\href{https://doi.org/10.62056/aey7qjp10}{doi:\nolinkurl{10.62056/aey7qjp10}}
+
+
+\bibitem[Dubois and Masson(2025)]%
+        {eip8051}
+\bibfield{author}{\bibinfo{person}{Renaud Dubois} {and} \bibinfo{person}{Simon
+  Masson}.} \bibinfo{year}{2025}\natexlab{}.
+\newblock \bibinfo{title}{{EIP-8051}: Precompiles for {ML-DSA} Signature
+  Verification}.
+\newblock \bibinfo{howpublished}{Ethereum Improvement Proposals, draft,
+  \url{https://eips.ethereum.org/EIPS/eip-8051}}.
+\newblock
+
+
+\bibitem[Ducas et~al\mbox{.}(2018)]%
+        {dilithium2018}
+\bibfield{author}{\bibinfo{person}{L{\'e}o Ducas}, \bibinfo{person}{Eike
+  Kiltz}, \bibinfo{person}{Tancr{\`e}de Lepoint}, \bibinfo{person}{Vadim
+  Lyubashevsky}, \bibinfo{person}{Peter Schwabe}, \bibinfo{person}{Gregor
+  Seiler}, {and} \bibinfo{person}{Damien Stehl{\'e}}.}
+  \bibinfo{year}{2018}\natexlab{}.
+\newblock \showarticletitle{{CRYSTALS-Dilithium}: A Lattice-Based Digital
+  Signature Scheme}.
+\newblock \bibinfo{journal}{\emph{IACR Transactions on Cryptographic Hardware
+  and Embedded Systems}} \bibinfo{volume}{2018}, \bibinfo{number}{1}
+  (\bibinfo{year}{2018}), \bibinfo{pages}{238--268}.
+\newblock
+
+
+\bibitem[Dwork et~al\mbox{.}(1988)]%
+        {dwork1988consensus}
+\bibfield{author}{\bibinfo{person}{Cynthia Dwork}, \bibinfo{person}{Nancy
+  Lynch}, {and} \bibinfo{person}{Larry Stockmeyer}.}
+  \bibinfo{year}{1988}\natexlab{}.
+\newblock \showarticletitle{Consensus in the Presence of Partial Synchrony}.
+\newblock \bibinfo{journal}{\emph{J. ACM}} \bibinfo{volume}{35},
+  \bibinfo{number}{2} (\bibinfo{year}{1988}), \bibinfo{pages}{288--323}.
+\newblock
+
+
+\bibitem[Efraimidis and Spirakis(2006)]%
+        {efraimidis2006}
+\bibfield{author}{\bibinfo{person}{Pavlos~S. Efraimidis} {and}
+  \bibinfo{person}{Paul~G. Spirakis}.} \bibinfo{year}{2006}\natexlab{}.
+\newblock \showarticletitle{Weighted Random Sampling with a Reservoir}.
+\newblock \bibinfo{journal}{\emph{Inform. Process. Lett.}}
+  \bibinfo{volume}{97}, \bibinfo{number}{5} (\bibinfo{year}{2006}),
+  \bibinfo{pages}{181--185}.
+\newblock
+
+
+\bibitem[Esgin et~al\mbox{.}(2021)]%
+        {esgin2021lbvrf}
+\bibfield{author}{\bibinfo{person}{Muhammed~F. Esgin},
+  \bibinfo{person}{Veronika Kuchta}, \bibinfo{person}{Amin Sakzad},
+  \bibinfo{person}{Ron Steinfeld}, \bibinfo{person}{Zhenfei Zhang},
+  \bibinfo{person}{Shifeng Sun}, {and} \bibinfo{person}{Shumo Chu}.}
+  \bibinfo{year}{2021}\natexlab{}.
+\newblock \showarticletitle{Practical Post-Quantum Few-Time Verifiable Random
+  Function with Applications to {Algorand}}. In
+  \bibinfo{booktitle}{\emph{Financial Cryptography and Data Security (FC)}}
+  \emph{(\bibinfo{series}{LNCS}, Vol.~\bibinfo{volume}{12675})}.
+  \bibinfo{pages}{560--578}.
+\newblock
+
+
+\bibitem[Fleischhacker et~al\mbox{.}(2023)]%
+        {fleischhacker2023chipmunk}
+\bibfield{author}{\bibinfo{person}{Nils Fleischhacker},
+  \bibinfo{person}{Gottfried Herold}, \bibinfo{person}{Mark Simkin}, {and}
+  \bibinfo{person}{Zhenfei Zhang}.} \bibinfo{year}{2023}\natexlab{}.
+\newblock \showarticletitle{Chipmunk: Better Synchronized Multi-Signatures from
+  Lattices}. In \bibinfo{booktitle}{\emph{Proc. ACM SIGSAC Conf. Computer and
+  Communications Security (CCS)}}. \bibinfo{pages}{386--400}.
+\newblock
+
+
+\bibitem[{Foundry contributors}(2025)]%
+        {foundry}
+\bibfield{author}{\bibinfo{person}{{Foundry contributors}}.}
+  \bibinfo{year}{2025}\natexlab{}.
+\newblock \bibinfo{title}{Foundry: Ethereum development toolkit}.
+\newblock \bibinfo{howpublished}{\url{https://github.com/foundry-rs/foundry}}.
+\newblock
+
+
+\bibitem[Ga{\v{z}}i et~al\mbox{.}(2018)]%
+        {gazi2018stakebleeding}
+\bibfield{author}{\bibinfo{person}{Peter Ga{\v{z}}i}, \bibinfo{person}{Aggelos
+  Kiayias}, {and} \bibinfo{person}{Alexander Russell}.}
+  \bibinfo{year}{2018}\natexlab{}.
+\newblock \showarticletitle{Stake-Bleeding Attacks on Proof-of-Stake
+  Blockchains}. In \bibinfo{booktitle}{\emph{Crypto Valley Conference on
+  Blockchain Technology (CVCBT)}}. \bibinfo{pages}{85--92}.
+\newblock
+
+
+\bibitem[Ga{\v{z}}i et~al\mbox{.}(2019)]%
+        {gazi2019pos}
+\bibfield{author}{\bibinfo{person}{Peter Ga{\v{z}}i}, \bibinfo{person}{Aggelos
+  Kiayias}, {and} \bibinfo{person}{Dionysis Zindros}.}
+  \bibinfo{year}{2019}\natexlab{}.
+\newblock \showarticletitle{Proof-of-Stake Sidechains}. In
+  \bibinfo{booktitle}{\emph{Proc. IEEE Symposium on Security and Privacy
+  (S\&P)}}. \bibinfo{pages}{139--156}.
+\newblock
+
+
+\bibitem[Gilad et~al\mbox{.}(2017)]%
+        {gilad2017algorand}
+\bibfield{author}{\bibinfo{person}{Yossi Gilad}, \bibinfo{person}{Rotem Hemo},
+  \bibinfo{person}{Silvio Micali}, \bibinfo{person}{Georgios Vlachos}, {and}
+  \bibinfo{person}{Nickolai Zeldovich}.} \bibinfo{year}{2017}\natexlab{}.
+\newblock \showarticletitle{Algorand: Scaling {Byzantine} Agreements for
+  Cryptocurrencies}. In \bibinfo{booktitle}{\emph{Proc. 26th ACM Symposium on
+  Operating Systems Principles (SOSP)}}. \bibinfo{pages}{51--68}.
+\newblock
+
+
+\bibitem[Groth(2016)]%
+        {groth16}
+\bibfield{author}{\bibinfo{person}{Jens Groth}.}
+  \bibinfo{year}{2016}\natexlab{}.
+\newblock \showarticletitle{On the Size of Pairing-Based Non-Interactive
+  Arguments}. In \bibinfo{booktitle}{\emph{Advances in Cryptology -- EUROCRYPT
+  2016}} \emph{(\bibinfo{series}{LNCS}, Vol.~\bibinfo{volume}{9666})}.
+  \bibinfo{pages}{305--326}.
+\newblock
+
+
+\bibitem[Grover(1996)]%
+        {grover1996}
+\bibfield{author}{\bibinfo{person}{Lov~K. Grover}.}
+  \bibinfo{year}{1996}\natexlab{}.
+\newblock \showarticletitle{A Fast Quantum Mechanical Algorithm for Database
+  Search}. In \bibinfo{booktitle}{\emph{Proc. 28th Annual ACM Symposium on
+  Theory of Computing (STOC)}}. \bibinfo{pages}{212--219}.
+\newblock
+
+
+\bibitem[Holcomb et~al\mbox{.}(2021)]%
+        {Refblock14}
+\bibfield{author}{\bibinfo{person}{Amelia Holcomb}, \bibinfo{person}{Geovandro
+  Pereira}, \bibinfo{person}{Bhargav Das}, {and} \bibinfo{person}{Michele
+  Mosca}.} \bibinfo{year}{2021}\natexlab{}.
+\newblock \showarticletitle{{PQFabric}: A Permissioned Blockchain Secure from
+  Both Classical and Quantum Attacks}. In \bibinfo{booktitle}{\emph{Proc. IEEE
+  Int. Conf. Blockchain and Cryptocurrency (ICBC)}}. \bibinfo{pages}{1--9}.
+\newblock
+
+
+\bibitem[Jin et~al\mbox{.}(2026)]%
+        {jin2026correctable}
+\bibfield{author}{\bibinfo{person}{Xin Jin}, \bibinfo{person}{Maximillian
+  Liao}, \bibinfo{person}{Handong Chen}, \bibinfo{person}{Yi~Nancy Li}, {and}
+  \bibinfo{person}{Junyu Liu}.} \bibinfo{year}{2026}\natexlab{}.
+\newblock \bibinfo{title}{Correctable Enrollment and One-Transaction Seed
+  Proofs for {Ethereum}'s Post-Quantum Migration}.
+\newblock \bibinfo{howpublished}{arXiv:2611.25663v2}.
+\newblock
+\href{https://doi.org/10.48550/arXiv.2611.25663}{doi:\nolinkurl{10.48550/arXiv.2611.25663}}
+
+
+\bibitem[Kalodner et~al\mbox{.}(2018)]%
+        {kalodner2018arbitrum}
+\bibfield{author}{\bibinfo{person}{Harry Kalodner}, \bibinfo{person}{Steven
+  Goldfeder}, \bibinfo{person}{Xiaoqi Chen}, \bibinfo{person}{S.~Matthew
+  Weinberg}, {and} \bibinfo{person}{Edward~W. Felten}.}
+  \bibinfo{year}{2018}\natexlab{}.
+\newblock \showarticletitle{Arbitrum: Scalable, Private Smart Contracts}. In
+  \bibinfo{booktitle}{\emph{Proc. 27th USENIX Security Symposium}}.
+  \bibinfo{pages}{1353--1370}.
+\newblock
+
+
+\bibitem[Khodaiemehr et~al\mbox{.}(2026a)]%
+        {pqvault_artifact}
+\bibfield{author}{\bibinfo{person}{Hassan Khodaiemehr},
+  \bibinfo{person}{Khadijeh Bagheri}, {and} \bibinfo{person}{Chen Feng}.}
+  \bibinfo{year}{2026}\natexlab{a}.
+\newblock \bibinfo{title}{{PQ-Vault}: Code, Raw Results and Reproduction
+  Scripts}.
+\newblock \bibinfo{howpublished}{Release v2.0.0,
+  \url{https://github.com/hassankhodaiemehr/PQ-Vault/releases/tag/v2.0.0}}.
+\newblock
+
+
+\bibitem[Khodaiemehr et~al\mbox{.}(2026b)]%
+        {pqvault_arxiv}
+\bibfield{author}{\bibinfo{person}{Hassan Khodaiemehr},
+  \bibinfo{person}{Khadijeh Bagheri}, {and} \bibinfo{person}{Chen Feng}.}
+  \bibinfo{year}{2026}\natexlab{b}.
+\newblock \bibinfo{title}{{PQ-Vault}: Provably Quantum-Safe Asset Custody for
+  Unmodified {Ethereum}}.
+\newblock \bibinfo{howpublished}{arXiv:2610.29230}.
+\newblock
+
+
+\bibitem[Khodaiemehr et~al\mbox{.}(2025)]%
+        {NIROPoK2025}
+\bibfield{author}{\bibinfo{person}{Hassan Khodaiemehr},
+  \bibinfo{person}{Khadijeh Bagheri}, \bibinfo{person}{Saeid Yazdinejad}, {and}
+  \bibinfo{person}{Chen Feng}.} \bibinfo{year}{2025}\natexlab{}.
+\newblock \bibinfo{title}{Post-Quantum Sidechain Prototype for {Ethereum}}.
+\newblock
+  \bibinfo{howpublished}{\url{https://github.com/Xm0onh/NIROPoK-PostQuantum-Sidechain}}.
+\newblock
+
+
+\bibitem[Khodaiemehr et~al\mbox{.}(2026c)]%
+        {myeprint}
+\bibfield{author}{\bibinfo{person}{Hassan Khodaiemehr},
+  \bibinfo{person}{Khadijeh Bagheri}, \bibinfo{person}{Saeid Yazdinejad}, {and}
+  \bibinfo{person}{Chen Feng}.} \bibinfo{year}{2026}\natexlab{c}.
+\newblock \bibinfo{title}{{NIROPoK}-Based Post-Quantum Sidechain Design on
+  {Ethereum}}.
+\newblock \bibinfo{howpublished}{Cryptology ePrint Archive, Paper 2026/401}.
+\newblock
+
+
+\bibitem[Kiayias et~al\mbox{.}(2017)]%
+        {kiayias2017ouroboros}
+\bibfield{author}{\bibinfo{person}{Aggelos Kiayias}, \bibinfo{person}{Alexander
+  Russell}, \bibinfo{person}{Bernardo David}, {and} \bibinfo{person}{Roman
+  Oliynykov}.} \bibinfo{year}{2017}\natexlab{}.
+\newblock \showarticletitle{Ouroboros: A Provably Secure Proof-of-Stake
+  Blockchain Protocol}. In \bibinfo{booktitle}{\emph{Advances in Cryptology --
+  CRYPTO 2017}} \emph{(\bibinfo{series}{LNCS}, Vol.~\bibinfo{volume}{10401})}.
+  \bibinfo{pages}{357--388}.
+\newblock
+
+
+\bibitem[Kysil et~al\mbox{.}(2025)]%
+        {kysil2025poqeth}
+\bibfield{author}{\bibinfo{person}{Ruslan Kysil},
+  \bibinfo{person}{Istv{\'a}n~Andr{\'a}s Seres}, \bibinfo{person}{P{\'e}ter
+  Kutas}, {and} \bibinfo{person}{N{\'a}ndor Kelecs{\'e}nyi}.}
+  \bibinfo{year}{2025}\natexlab{}.
+\newblock \showarticletitle{poqeth: Efficient, Post-Quantum Signature
+  Verification on {Ethereum}}. In \bibinfo{booktitle}{\emph{Proc. ACM Asia
+  Conference on Computer and Communications Security (AsiaCCS)}}.
+  \bibinfo{pages}{327--343}.
+\newblock
+\href{https://doi.org/10.1145/3708821.3736193}{doi:\nolinkurl{10.1145/3708821.3736193}}
+
+
+\bibitem[Markou and Prestwich(2026)]%
+        {eip8164}
+\bibfield{author}{\bibinfo{person}{Gregory Markou} {and} \bibinfo{person}{James
+  Prestwich}.} \bibinfo{year}{2026}\natexlab{}.
+\newblock \bibinfo{title}{{EIP-8164}: Native Key Delegation for {EOAs}}.
+\newblock \bibinfo{howpublished}{Ethereum Improvement Proposals, draft,
+  \url{https://eips.ethereum.org/EIPS/eip-8164}}.
+\newblock
+
+
+\bibitem[Micali et~al\mbox{.}(2021)]%
+        {micali2020compact}
+\bibfield{author}{\bibinfo{person}{Silvio Micali}, \bibinfo{person}{Leonid
+  Reyzin}, \bibinfo{person}{Georgios Vlachos}, \bibinfo{person}{Riad~S. Wahby},
+  {and} \bibinfo{person}{Nickolai Zeldovich}.} \bibinfo{year}{2021}\natexlab{}.
+\newblock \showarticletitle{Compact Certificates of Collective Knowledge}. In
+  \bibinfo{booktitle}{\emph{Proc. IEEE Symposium on Security and Privacy
+  (S\&P)}}. \bibinfo{pages}{626--641}.
+\newblock
+
+
+\bibitem[{National Institute of Standards and Technology}(2016)]%
+        {nistcfp2016}
+\bibfield{author}{\bibinfo{person}{{National Institute of Standards and
+  Technology}}.} \bibinfo{year}{2016}\natexlab{}.
+\newblock \bibinfo{title}{Submission Requirements and Evaluation Criteria for
+  the Post-Quantum Cryptography Standardization Process}.
+\newblock
+  \bibinfo{howpublished}{\url{https://csrc.nist.gov/csrc/media/projects/post-quantum-cryptography/documents/call-for-proposals-final-dec-2016.pdf}}.
+\newblock
+
+
+\bibitem[{National Institute of Standards and Technology}(2024)]%
+        {FIPS204}
+\bibfield{author}{\bibinfo{person}{{National Institute of Standards and
+  Technology}}.} \bibinfo{year}{2024}\natexlab{}.
+\newblock \bibinfo{booktitle}{\emph{Module-Lattice-Based Digital Signature
+  Standard}}.
+\newblock \bibinfo{type}{Federal Information Processing Standards Publication}
+  FIPS 204. \bibinfo{institution}{NIST}.
+\newblock
+\href{https://doi.org/10.6028/NIST.FIPS.204}{doi:\nolinkurl{10.6028/NIST.FIPS.204}}
+
+
+\bibitem[{Quantum Resistant Ledger Foundation}(2017)]%
+        {QRL}
+\bibfield{author}{\bibinfo{person}{{Quantum Resistant Ledger Foundation}}.}
+  \bibinfo{year}{2017}\natexlab{}.
+\newblock \bibinfo{title}{{QRL} Proof-of-Stake Algorithm}.
+\newblock
+  \bibinfo{howpublished}{\url{https://www.theqrl.org/features/proof-of-stake/}}.
+\newblock
+
+
+\bibitem[Rebuffo and Wahrst{\"a}tter(2024)]%
+        {eip7825}
+\bibfield{author}{\bibinfo{person}{Giulio Rebuffo} {and} \bibinfo{person}{Toni
+  Wahrst{\"a}tter}.} \bibinfo{year}{2024}\natexlab{}.
+\newblock \bibinfo{title}{{EIP-7825}: Transaction Gas Limit Cap}.
+\newblock \bibinfo{howpublished}{Ethereum Improvement Proposals, no. 7825,
+  \url{https://eips.ethereum.org/EIPS/eip-7825}}.
+\newblock
+
+
+\bibitem[Seres et~al\mbox{.}(2025)]%
+        {seres2024naysayer}
+\bibfield{author}{\bibinfo{person}{Istv{\'a}n~Andr{\'a}s Seres},
+  \bibinfo{person}{Noemi Glaeser}, {and} \bibinfo{person}{Joseph Bonneau}.}
+  \bibinfo{year}{2025}\natexlab{}.
+\newblock \showarticletitle{Short Paper: Naysayer Proofs}. In
+  \bibinfo{booktitle}{\emph{Financial Cryptography and Data Security (FC
+  2024)}} \emph{(\bibinfo{series}{LNCS}, Vol.~\bibinfo{volume}{14745})}.
+  \bibinfo{publisher}{Springer}, \bibinfo{pages}{22--32}.
+\newblock
+\href{https://doi.org/10.1007/978-3-031-78679-2_2}{doi:\nolinkurl{10.1007/978-3-031-78679-2_2}}
+
+
+\bibitem[Shor(1997)]%
+        {shor1997}
+\bibfield{author}{\bibinfo{person}{Peter~W. Shor}.}
+  \bibinfo{year}{1997}\natexlab{}.
+\newblock \showarticletitle{Polynomial-Time Algorithms for Prime Factorization
+  and Discrete Logarithms on a Quantum Computer}.
+\newblock \bibinfo{journal}{\emph{SIAM J. Comput.}} \bibinfo{volume}{26},
+  \bibinfo{number}{5} (\bibinfo{year}{1997}), \bibinfo{pages}{1484--1509}.
+\newblock
+
+
+\bibitem[Stewart et~al\mbox{.}(2018)]%
+        {stewart2018committing}
+\bibfield{author}{\bibinfo{person}{Iain Stewart}, \bibinfo{person}{Daniel
+  Ilie}, \bibinfo{person}{Alexei Zamyatin}, \bibinfo{person}{Sam Werner},
+  \bibinfo{person}{M.~F. Torshizi}, {and} \bibinfo{person}{William~J.
+  Knottenbelt}.} \bibinfo{year}{2018}\natexlab{}.
+\newblock \showarticletitle{Committing to Quantum Resistance: A Slow Defence
+  for {Bitcoin} Against a Fast Quantum Computing Attack}.
+\newblock \bibinfo{journal}{\emph{Royal Society Open Science}}
+  \bibinfo{volume}{5}, \bibinfo{number}{6} (\bibinfo{year}{2018}),
+  \bibinfo{pages}{180410}.
+\newblock
+
+
+\bibitem[Wagner et~al\mbox{.}(2025)]%
+        {hashsig_impl}
+\bibfield{author}{\bibinfo{person}{Benedikt Wagner} {et~al\mbox{.}}}
+  \bibinfo{year}{2025}\natexlab{}.
+\newblock \bibinfo{title}{hash-sig: Rust implementation of synchronized
+  hash-based signatures}.
+\newblock \bibinfo{howpublished}{\url{https://github.com/b-wagn/hash-sig}}.
+\newblock
+
+
+\bibitem[Wahrst{\"a}tter and Buterin(2024)]%
+        {eip7623}
+\bibfield{author}{\bibinfo{person}{Toni Wahrst{\"a}tter} {and}
+  \bibinfo{person}{Vitalik Buterin}.} \bibinfo{year}{2024}\natexlab{}.
+\newblock \bibinfo{title}{{EIP-7623}: Increase Calldata Cost}.
+\newblock \bibinfo{howpublished}{Ethereum Improvement Proposals,
+  \url{https://eips.ethereum.org/EIPS/eip-7623}}.
+\newblock
+
+
+\bibitem[Xie et~al\mbox{.}(2022)]%
+        {xie2022zkbridge}
+\bibfield{author}{\bibinfo{person}{Tiancheng Xie}, \bibinfo{person}{Jiaheng
+  Zhang}, \bibinfo{person}{Zerui Cheng}, \bibinfo{person}{Fan Zhang},
+  \bibinfo{person}{Yupeng Zhang}, \bibinfo{person}{Yongzheng Jia},
+  \bibinfo{person}{Dan Boneh}, {and} \bibinfo{person}{Dawn Song}.}
+  \bibinfo{year}{2022}\natexlab{}.
+\newblock \showarticletitle{{zkBridge}: Trustless Cross-Chain Bridges Made
+  Practical}. In \bibinfo{booktitle}{\emph{Proc. ACM SIGSAC Conf. Computer and
+  Communications Security (CCS)}}. \bibinfo{pages}{3003--3017}.
+\newblock
+
+
+\bibitem[Zhandry(2019)]%
+        {zhandry2019record}
+\bibfield{author}{\bibinfo{person}{Mark Zhandry}.}
+  \bibinfo{year}{2019}\natexlab{}.
+\newblock \showarticletitle{How to Record Quantum Queries, and Applications to
+  Quantum Indifferentiability}. In \bibinfo{booktitle}{\emph{Advances in
+  Cryptology -- CRYPTO 2019}} \emph{(\bibinfo{series}{LNCS},
+  Vol.~\bibinfo{volume}{11693})}. \bibinfo{pages}{239--268}.
+\newblock
+
+
+\bibitem[Zhang et~al\mbox{.}(2020)]%
+        {Virgo_conf}
+\bibfield{author}{\bibinfo{person}{Jiaheng Zhang}, \bibinfo{person}{Tiancheng
+  Xie}, \bibinfo{person}{Yupeng Zhang}, {and} \bibinfo{person}{Dawn Song}.}
+  \bibinfo{year}{2020}\natexlab{}.
+\newblock \showarticletitle{Transparent Polynomial Delegation and Its
+  Applications to Zero Knowledge Proof}. In \bibinfo{booktitle}{\emph{Proc.
+  IEEE Symposium on Security and Privacy (S\&P)}}. \bibinfo{pages}{859--876}.
+\newblock
+
+
+\bibitem[{ZKNOX}(2025a)]%
+        {zknox_dilithium}
+\bibfield{author}{\bibinfo{person}{{ZKNOX}}.} \bibinfo{year}{2025}\natexlab{a}.
+\newblock \bibinfo{title}{{ETHDILITHIUM}: {ML-DSA} Verification in {Solidity}}.
+\newblock
+  \bibinfo{howpublished}{\url{https://github.com/ZKNoxHQ/ETHDILITHIUM}}.
+\newblock
+
+
+\bibitem[{ZKNOX}(2025b)]%
+        {zknox_falcon}
+\bibfield{author}{\bibinfo{person}{{ZKNOX}}.} \bibinfo{year}{2025}\natexlab{b}.
+\newblock \bibinfo{title}{{ETHFALCON}: {Falcon} Verification in {Solidity}}.
+\newblock \bibinfo{howpublished}{\url{https://github.com/ZKNoxHQ/ETHFALCON}}.
+\newblock
+
+
+\end{thebibliography}
+
+
+
+\end{document}

@@ -1,0 +1,95 @@
+\section{Design Rationale}\label{sec:rationale}
+
+\Cref{tab:alternatives} lists the alternatives we considered for each part of the architecture, why we did not choose them, and when they are preferable. Three principles guided the choices. First, every check on the release path must be PQ (\cref{cor:vault}), which excludes pairing-based compression and ECDSA-authorized changes. Second, the vault must run on today's EVM, so on-chain PQ verification per user or per signature should happen only in disputes. Third, every assumption other than L1 and the primitives should be one that a single honest party or a stake threshold can meet, as in established optimistic and BFT systems.
+
+\begin{table}[t]
+\centering
+\caption{Design choices and alternatives.}
+\label{tab:alternatives}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.14\textwidth}>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.27\textwidth}@{}}
+\toprule
+Decision & Alternative & Why not chosen & When preferable\\
+\midrule
+Custody & PQ smart account per user~\cite{zknox_dilithium} & one PQ verification per operation ($1.3$--$8.2\times10^6$ gas) & few, high-value operations; no committee wanted (\cref{sec:breakeven})\\
+& wait for L1 migration~\cite{eip8141,eip8164,jin2026correctable} & needs hard forks with uncertain timing & once deployed: native PQ accounts\\
+Checkpoint acceptance & verify the certificate on L1 & $1.8\times10^8$--$1.1\times10^9$ gas, above the transaction cap (\cref{tab:gas}) & never on today's EVM\\
+& Groth16 compression & not PQ (\cref{prop:snark}) & classical adversaries only\\
+& transparent (STARK) proof of verification & constant L1 cost, but a large prover for ML-DSA relations and no audited EVM verifier & as a future replacement of the dispute path\\
+Attestation & PQ multi- or aggregate signatures~\cite{fleischhacker2023chipmunk,drake2025hashsig} & synchronized keys or a SNARK prover & consensus-layer use with synchronized slots\\
+& ship all signatures & $208$\,MB at $2^{16}$ validators & very small committees (\cref{sec:baselines})\\
+Leader election & VRF~\cite{gilad2017algorand,david2018praos} & not PQ; lattice VRFs are costly~\cite{esgin2021lbvrf} & once efficient PQ VRFs exist (hidden leaders)\\
+& hash-chain PoS~\cite{QRL} & steerable, not Sybil-proof (\cref{prop:steer,cor:qrl}) & --\\
+Threshold & $\Wp=\lfloor 2W/3\rfloor$ & about $4\times$ the reveals at $85\%$ participation; fails under abstention (\cref{tab:thresh}) & when corrupt stake may exceed $1/3$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{PQ-Vault Design}\label{sec:design}
+
+In \cref{fig:arch}, value enters the vault on L1, moves on the PQ sidechain, and leaves only through withdrawals in a \emph{certified checkpoint}, accepted directly or optimistically (\cref{sec:opf}). After $\tau_Q$ the vault evaluates only Keccak and, on the dispute path, ML-DSA predicates. The ECDSA-authorized binding registry is off the release path (\cref{sec:binding}), so \cref{cor:vault} is met.
+
+\input{sec/fig_arch}
+
+\subsection{Vault Contract}\label{sec:vault}
+
+\para{State.} $\Vault$ stores the escrowed balance; the latest finalized epoch $e^\ast$ and its checkpoint message $M_{e^\ast}$; the current attestor set, given by its commitment $\Ratt$, total stake $W$, proven weight $\Wp=\lfloor\theta W\rfloor$ (a deployment parameter; $\theta=1/3$ by default) and number of positions $N$; the finalized withdrawal roots; pending proposals with their dispute state; spent withdrawal nullifiers; and, optionally, the binding registry $\mathsf{Bind}[\mathit{Addr}_M]=\Hash(pk_S)$ (\cref{sec:binding}).
+
+\para{Checkpoint message.} A checkpoint header is $(e,h_e,\rho_e,\omega_e,\Ratt^{e+1},\beta_e,W^{e+1},N^{e+1})$: the epoch, block hash, state root, \emph{withdrawals root}, next attestor commitment, binding-operations root, next stake total and next attestor count. The vault computes the signed message itself,
+\[
+M_e=\Hash(\textsc{cp}\,\|\,\mathit{chainid}\,\|\,\Vault\,\|\,e\,\|\,M_{e-1}\,\|\,h_e\,\|\,\rho_e\,\|\,\omega_e\,\|\,\Ratt^{e+1}\,\|\,\beta_e\,\|\,W^{e+1}\,\|\,N^{e+1}),
+\]
+so a finalized $\omega_e$ and $\Ratt^{e+1}$ are exactly those signed.
+
+\para{Interface.} \Cref{tab:vaultapi} lists every function of the vault. Users deposit and withdraw; relayers propose (with bond $b_R$), respond, post records and finalize; watchers challenge (bond $b_C$), request open-all (bond $b_O$) and trigger timeouts. Every function can be called by anyone; none is restricted to a privileged account.
+
+\begin{table}[t]
+\centering
+\caption{Functions of the vault contract. Bonds: relayer $b_R$, coin challenge $b_C$, open-all $b_O$.}
+\label{tab:vaultapi}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\textwidth}>{\raggedright\arraybackslash}p{0.71\textwidth}@{}}
+\toprule
+Function & Effect\\
+\midrule
+$\mathsf{deposit}(\beta)$ & escrows the attached value for the PQ identity $\beta=\Hash(pk_S)$\\
+$\mathsf{propose}$ & takes a header, $(\Rsig,\Ws,\kr,C_{\cert})$ and bond $b_R$; requires $e=e^\ast+1$ and $\kr$ equal to \cref{eq:rule}; computes $M_e$ over $M_{e^\ast}$; snapshots $(\Ratt,W,\Wp,N)$\\
+$\mathsf{proposeAfter}(\mathit{parent},\dots)$ & the same for epoch $e+1$ on top of a \emph{pending} proposal for epoch $e$: $M_{e+1}$ is computed over the parent's $M_e$, and the snapshot is the attestor set named in the parent's header\\
+$\mathsf{challenge}(id,j)$ & opens a coin challenge on index $j$ with bond $b_C$, once per index, before the challenge deadline\\
+$\mathsf{respond}(id,r,\mathit{pkAddr})$ & answers it with the committed record; the key is a deployed key contract (\cref{sec:opf})\\
+$\mathsf{respondLazy}(id,r,\hat{pk})$ & the same with the expanded key as calldata, checked against $\eta_i$, verified with fixed gas\\
+$\mathsf{timeout}(id,j)$, $\mathsf{refundChallenge}(id,j)$ & reject after an unanswered response deadline; return $b_C$ of a challenge still open when the proposal was rejected\\
+$\mathsf{challengeAll}(id)$, $\mathsf{postRecords}$, $\mathsf{timeoutAll}$ & open-all request with bond $b_O$ (once per proposal), posting of all records, and rejection if the posting is incomplete at its deadline\\
+$\mathsf{refundAll}(id)$ & returns $b_O$ to the requester after a rejection by any path other than $\mathsf{timeoutAll}$\\
+$\mathsf{finalize}(id)$ & after the challenge deadline, with no dispute open: reverts while a chained proposal's parent epoch is not yet finalized; finalizes if the proposal extends the latest finalized checkpoint; marks it stale if another proposal for its epoch, or for its parent's, was finalized first\\
+$\mathsf{withdraw}$ & with a recipient, amount, nonce and Merkle path: pays a leaf of a finalized $\omega_e$ once\\
+$\mathsf{claim}()$ & pays bonds and rewards credited to the caller\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\para{Transitions.} A proposal is \emph{pending} from $\mathsf{propose}$ until it is finalized, rejected or stale. $\mathsf{finalize}$ succeeds under the conditions of \cref{sec:opf}. If the proposal's epoch is $e^\ast+1$ and its parent message equals $M_{e^\ast}$, it sets $e^\ast\gets e$, $M_{e^\ast}\gets M_e$, $\Ratt\gets\Ratt^{e+1}$, $W\gets W^{e+1}$, $\Wp\gets\lfloor\theta W^{e+1}\rfloor$ and $N\gets N^{e+1}$. Otherwise a competing proposal or its parent was finalized first, and the proposal becomes \emph{stale} with its bond refunded. Several proposals for the same epoch may be pending, and a rejected proposal's epoch can be proposed again.
+
+\para{Withdrawals.} $\mathsf{withdraw}$ pays $\mathit{amount}$ to $\mathit{recipient}$ if a Merkle path opens the leaf
+\[\xi=\Hash(0x00\,\|\,\Vault\,\|\,\mathit{chainid}\,\|\,\mathit{recipient}\,\|\,\mathit{amount}\,\|\,\mathit{nonce})\]
+at its index under a finalized $\omega_e$ and $\xi$ is unspent. It marks $\xi$ spent before transferring. Globally unique nonces make $\xi$ a nullifier, paid at most once. A withdrawal leaf is created only by a sidechain transaction signed with $sk_S$, so the chain of trust is $\Ratt^{1}$ (the attestor set of epoch~$1$, fixed at deployment) $\to$ certified checkpoints $\to$ $\omega_e$ $\to$ a withdrawal leaf $\to$ an ML-DSA signature; ECDSA is never consulted. Recipients should be fresh addresses or PQ smart accounts (\cref{prop:impossible}).
+
+\para{Chained proposals.} With only $\mathsf{propose}$, checkpoints are at least $T_{\mathsf{ch}}$ apart and a withdrawal waits up to $2T_{\mathsf{ch}}$. With $\mathsf{proposeAfter}$, checkpoints are proposed every epoch, their challenge windows overlap, and they finalize in order. A chained proposal stores its parent's message $M_{e-1}$ and the attestor set $(\Ratt^{e},W^{e},N^{e})$ named in the parent's header, and $\mathsf{proposeAfter}$ is accepted only while the parent is pending. Safety is unaffected, because a chained proposal can be finalized only once its parent is, and then its snapshot equals the vault's state (\cref{thm:e2e}).
+
+\para{Validator keys: lazy supply.} An attestor leaf on L1 holds $(\eta_i,w_i)$, where $\eta_i=\Hash(0x00\,\|\,\hat{pk}_i)$ commits to the \emph{expanded} ML-DSA key $\hat{pk}_i$ in the format of the ZKNOX verifier ($22.4$\,KB for ML-DSA-44), a deterministic function of the $1{,}312$-byte FIPS~204 key. No key is stored on L1. Only a dispute response supplies the expanded key, as calldata, and the vault checks it against $\eta_i$ before verifying the signature. The vault forwards a fixed amount of gas (a deployment parameter, $1.5\times10^7$ for the NIST verifier and $3\times10^6$ for the packed one) to the verifier, reverts if the caller supplies less, and treats a verifier that fails or reverts on the committed key as a failed signature check. Honest validators check $\eta_i$ against the registered FIPS~204 key before signing $\Ratt^{e+1}$, so an honest record's key always parses. The prototype also supports deploying each expanded key once as a contract whose code hash equals $\eta_i$ (\cref{sec:gas}).
+
+\subsection{Identity Binding and Quantum Canary (Specified, Not Implemented)}\label{sec:binding}
+The binding gives users with funds still in legacy EOAs a pre-registered PQ identity, which is useful if Ethereum later adopts a recovery fork~\cite{buterin2024emergency,jin2026correctable}. Such funds are not protected by PQ-Vault itself (\cref{prop:impossible}). The binding and the canary are specified and analyzed but not implemented in the prototype, and they are off the release path: deposits credit $\beta$ directly, and no theorem other than \cref{S:prop:binding} relies on them.
+
+\para{Summary.} A registry $\mathsf{Bind}$ maps a legacy address $\mathit{Addr}_M$ to $\Hash(pk_S)$. A first binding is set by a transaction from $\mathit{Addr}_M$; a later rebinding is delayed by $D$ and can be vetoed with the bound PQ key through a sidechain transaction carried into a checkpoint. A \emph{quantum canary}, a bounty on a nothing-up-my-sleeve secp256k1 address, makes the registry immutable once a valid ECDSA signature for that address appears on a fixed digest. The online supplement (\cref{S:sec:s-binding}) gives the mechanism, explains why we do not use a zero-knowledge binding, and proves that a binding set by its owner cannot be changed without the owner's PQ key, provided the owner is online once in every window of length $D-\Delta_{\mathsf{v}}$ (\cref{S:prop:binding}).
+
+\input{sec/bft}
+
+\subsection{End-to-End Flow}\label{sec:flow}
+In the six steps of \cref{fig:arch}, (1)~a user deposits into $\Vault$; (2)~after L1 finality, validators credit $\Hash(pk_S)$; (3)~the user makes PQ-signed transfers on $\mathcal S$; (4)~an $sk_S$-signed withdrawal creates a leaf in $\omega_e$; (5)~at the end of the epoch, validators sign $M_e$, an aggregator builds the certificate, and a relayer proposes it, chained to the previous proposal, which is finalized after $T_{\mathsf{ch}}$; and (6)~anyone calls $\mathsf{withdraw}$ with the leaf's Merkle proof. Without disputes, a user waits $T_{\mathsf{ch}}$ plus on average half an epoch, plus seconds to minutes (\cref{sec:e2e-eval}). With disputes, a proposal becomes eligible for finalization at most $T_{\mathsf{fin}}$ after its inclusion, and is finalized by $T_{\mathsf{fin}}+\Delta_{\mathsf{inc}}$ if an honest party then submits $\mathsf{finalize}$ (\cref{thm:opf}); these are conditional eligibility bounds, not payment guarantees. A chained checkpoint also waits for its parent, but an honest parent was proposed earlier and is eligible no later. In the worst case, a withdrawal waits the epoch length plus certification plus $T_{\mathsf{fin}}+3\Delta_{\mathsf{inc}}$ (used in \cref{S:prop:binding}).

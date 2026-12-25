@@ -9,8 +9,8 @@
 # network access to GitHub and PyPI. solc 0.8.30 is fetched by forge; to use a local binary instead,
 # set SOLC=/path/to/solc-0.8.30 (and FORGE_FLAGS=--offline if binaries.soliditylang.org is blocked).
 #
-# Output: results/vault_nist_local.txt and results/vault_packed_local.txt. The GAS/OPENALL lines must
-# match results/vault_nist_v3.txt and results/vault_packed_v3.txt (checked at the end).
+# Output: results/vault_nist_local.txt, results/vault_packed_local.txt and results/h384_local.txt. The GAS/OPENALL/SEQ
+# lines must match results/vault_nist_v4.txt and results/vault_packed_v4.txt (checked at the end).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,12 +23,13 @@ read -r -a EXTRA <<< "${FORGE_FLAGS:-}"
 
 mkdir -p "$WORK" "$HERE/results"
 
-prepare() {  # $1 = dir, $2 = branch, $3 = commit, $4 = test file, $5 = fs_permissions line
+prepare() {  # $1 = dir (nist|packed), $2 = branch, $3 = commit, $4 = test file, $5 = fs_permissions line
   local d="$WORK/$1"
   if [ ! -d "$d" ]; then git clone -q -b "$2" "$REPO" "$d"; fi
   git -C "$d" checkout -q "$3"
   git -C "$d" submodule update --init --recursive -q
   cp "$HERE/src/PQVault.sol" "$d/src/"
+  cp "$HERE/src/adapters/ZKNOX_dilithium_blob_$1.sol" "$d/src/ZKNOX_dilithium_blob.sol"   # lazy key supply
   cp "$HERE/test/$4" "$d/test/"
   mkdir -p "$d/vault"
   cp "$HERE/gen_vectors.py" "$d/vault/"
@@ -58,12 +59,21 @@ run() {  # $1 = dir, $2 = test file, $3 = output
 }
 run nist PQVault_nist.t.sol vault_nist_local.txt
 run packed PQVault_packed.t.sol vault_packed_local.txt
+if [ ! -f "$WORK/nist/vault/vectors340.bin" ]; then
+  (cd "$WORK/nist" && "$PY" vault/gen_vectors.py 1024 0.5655 vectors340)   # abstention case, k = 341
+fi
+cp "$WORK/nist/vault/vectors340.bin" "$WORK/packed/vault/"
+for v in nist packed; do cp "$HERE/test/PQVault_k340_$v.t.sol" "$WORK/$v/test/"; done
+run nist PQVault_k340_nist.t.sol vault_k340_nist_local.txt
+run packed PQVault_k340_packed.t.sol vault_k340_packed_local.txt
+cp "$HERE/test/H384Bench.t.sol" "$WORK/nist/test/"
+run nist H384Bench.t.sol h384_local.txt          # 384-bit digest components (Section 7, h = 384)
 
-strip() { grep -E 'GAS|OPENALL|\[PASS\]|\[FAIL' "$1" | sed 's/ (gas: [0-9]*)//'; }
-for v in nist packed; do
-  if diff <(strip "$HERE/results/vault_${v}_local.txt") <(strip "$HERE/results/vault_${v}_v3.txt") >/dev/null; then
-    echo "$v: gas identical to results/vault_${v}_v3.txt"
+strip() { grep -E 'GAS|OPENALL|SEQ|LAZY|PIPE|TIMING|\[PASS\]|\[FAIL' "$1" | sed 's/ (gas: [0-9]*)//'; }
+for v in nist packed k340_nist k340_packed; do
+  if diff <(strip "$HERE/results/vault_${v}_local.txt") <(strip "$HERE/results/vault_${v}_v4.txt") >/dev/null; then
+    echo "$v: gas identical to results/vault_${v}_v4.txt"
   else
-    echo "$v: gas differs from results/vault_${v}_v3.txt"; exit 1
+    echo "$v: gas differs from results/vault_${v}_v4.txt"; exit 1
   fi
 done

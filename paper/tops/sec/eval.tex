@@ -1,0 +1,160 @@
+\section{Implementation and Evaluation}\label{sec:eval}
+
+\para{Artifacts.} All code, raw results, plotting scripts and reproduction scripts are public in release v2.0.0 of our repository~\cite{pqvault_artifact}, and all experiments use fixed seeds.
+They comprise \texttt{pqcert}, a Rust implementation of \cref{alg:cert} with FIPS~204 ML-DSA-44/65/87, round-3 Dilithium and Falcon backends; \texttt{pycert}, a Python reference implementation; a multi-process TCP test program; the Solidity vault with its Foundry tests, lazy-key adapters and a 384-bit component benchmark; and the simulators \texttt{bft\_sim.py} and \texttt{threshold\_sim.py} and Monte Carlo simulators for QPoS-S and grinding (details in the online supplement, \cref{S:sec:s-eval}).
+The round-3 Dilithium rows are labeled ``(r3)''.
+
+\para{Setup.} \emph{M1}: a cloud VM with 2 vCPUs (Intel Xeon, 2.8\,GHz) and 8\,GB RAM, used for the network experiment, the Python verifier and the hash-based baseline components. \emph{M2}: a laptop VM with 2 vCPUs on an Intel Core i9-13900HX and 3\,GB RAM, used as a heterogeneous light client. \emph{M3}: a cloud VM with 2 vCPUs (Intel Xeon, 2.1\,GHz), used for all certificate tables of \cref{sec:eval}, the contract tests and the simulations. All timings are single-threaded medians. Unless stated otherwise, $\lambda=128$, $\log_2 q=64$, $\kappa_Q=4$, $\delta=0.1$, $\Wp=\lfloor W/3\rfloor$, stake is log-normal ($\sigma=1.5$), uniform or Zipf ($s=1$), and validators sign in random order until at least $85\%$ of the stake has signed. When a target fraction is given, validators sign until it is reached, so the signed fraction overshoots by at most one validator's stake.
+
+\para{Negative tests.} Every benchmark run includes negative tests: a tampered signature, a shifted interval, a dropped reveal, a claimed signed weight above $W$, and an extra valid but unused reveal. The verifier rejected all of them in every run.
+
+\subsection{Certificate Size and Cost}
+\Cref{tab:cert} reports certificates with real FIPS~204 ML-DSA-44 signatures next to round-3 Dilithium2, on the same machine and attestor lists, and \cref{fig:size} shows sizes across stake distributions (from an earlier run with $\Wp=\lfloor 0.3333\,W\rfloor$, which yields the same $\kr$ but slightly different reveal sets). \emph{Compactness.} At fixed $\lambda$, $q$ and $\Ws/\Wp$, $\kr$ does not depend on $N$, and the size $O(\kr(|pk|+|\sigma|)+h\kr\log N)$ grows logarithmically in $N$ while $\Ws/\Wp$ stays bounded away from $1$: from $0.31$\,MB at $N=2^8$ to $0.81$\,MB at $N=2^{16}$ for ML-DSA-44. Shipping all signatures and keys costs $208$\,MB at $N=2^{16}$, $256\times$ more, a ratio growing as $\Theta(N/\log N)$. \emph{FIPS~204 versus round 3.} Both have the same key and signature sizes, so sizes differ only because the coins select different positions ($-10\%$ to $+1\%$); ML-DSA-44 verification is $10$--$22\%$ slower with these implementations. \emph{Cost of quantum security.} The QROM rule raises $\kr$ by $35\%$ ($143$ to $193$), but coins collide on heavy attestors, so distinct reveals grow less; at $N=2^{16}$ the size grows by $33\%$ and verification time by $30\%$. \emph{Stake skew helps.} Under Zipf stake, coins concentrate on large validators and the certificate shrinks to $0.57$\,MB at $N=2^{16}$ (\cref{fig:size}). At $N=2^{16}$, verification takes $22$\,ms on one core and building $0.48$\,s, dominated by hashing the signature tree.
+
+
+
+
+
+\begin{table}[t]
+\begin{minipage}[c]{0.615\textwidth}
+\centering
+\caption{Certificates on M3 (log-normal stake, QROM rule, $\Wp=\lfloor W/3\rfloor$). Each cell gives ML-DSA-44 / Dilithium2 (r3). ``Distinct'': distinct reveals; ``Gain'': size of all signatures and keys divided by certificate size.}
+\label{tab:cert}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}rcccccc@{}}
+\toprule
+$N$ & $\kr$ & Distinct & Size (MB) & Gain & Build (ms) & Verify (ms)\\
+\midrule
+$2^{8}$  & 192 & 82 / 81 & 0.31 / 0.31 & $2.6$ / $2.7\times$ & 2.3 / 2.3 & 9.7 / 8.1\\
+$2^{10}$ & 192 & 120 / 133 & 0.47 / 0.52 & $7.1$ / $6.4\times$ & 8.1 / 7.8 & 13.5 / 12.3\\
+$2^{12}$ & 193 & 173 / 173 & 0.69 / 0.69 & $19$ / $19\times$ & 32 / 31 & 19.9 / 17.0\\
+$2^{14}$ & 193 & 183 / 188 & 0.75 / 0.77 & $70$ / $68\times$ & 126 / 129 & 20.8 / 18.0\\
+$2^{16}$ & 193 & 192 / 190 & 0.81 / 0.80 & $256$ / $258\times$ & 475 / 485 & 22.2 / 18.2\\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Classical rule, $2^{16}$:} $\kr=143$; $143$/$140$ distinct; $0.61$/$0.60$\,MB; $17.1$/$13.8$\,ms}\\
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.36\textwidth}
+\centering\captionsetup{justification=raggedright,singlelinecheck=false}
+\includegraphics[width=\textwidth]{figs/fig_size.pdf}
+\captionof{figure}{Certificate size vs.\ $N$ (Dilithium2, sizes of ML-DSA-44; $85\%$ signed). Colors: stake distribution; solid: QROM rule; dotted: classical; black: all signatures.}
+\label{fig:size}
+\end{minipage}
+\end{table}
+
+\subsection{384-Bit Commitments}\label{sec:h384-eval}
+Widening all certificate trees to 384-bit hashes grows certificates by $1$--$6\%$ ($0.81$ to $0.86$\,MB for ML-DSA-44 at $N=2^{16}$, all with the $\kr=193$ of the per-checkpoint rule), and median ML-DSA-44 verification time changes by $-2.4$ to $+1.2$\,ms with no consistent sign. \Cref{tab:h384} gives the per-configuration results; each run also changes the coins and hence the reveal sets, so the differences combine wider hashes and different reveals. \Cref{sec:gas} measures the on-chain side.
+
+\begin{table}[t]
+\centering
+\caption{Keccak-384 vs.\ Keccak-256 commitments (log-normal, QROM, M3).}
+\label{tab:h384}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{ML-DSA-44 size (MB)} & \multicolumn{2}{c}{Dilithium2 (r3) size (MB)} & ML-DSA-44 verify (ms)\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-6}
+$N$ & $h=256$ & $h=384$ & $h=256$ & $h=384$ & $h=256$ / $384$\\
+\midrule
+$2^{12}$ & 0.691 & 0.699 ($+1.1\%$) & 0.690 & 0.725 ($+5.1\%$) & 19.6 / 20.8\\
+$2^{14}$ & 0.754 & 0.784 ($+4.0\%$) & 0.772 & 0.785 ($+1.6\%$) & 21.2 / 21.7\\
+$2^{16}$ & 0.813 & 0.862 ($+6.0\%$) & 0.805 & 0.850 ($+5.7\%$) & 25.6 / 23.2\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Baselines: Signature Schemes}\label{sec:baselines}
+The signature scheme sets most of the cost. \Cref{tab:base} compares ML-DSA-44/65/87, round-3 Dilithium, Falcon-512, and the synchronized hash-based signatures (generalized XMSS with target-sum encoding) proposed for Ethereum by Drake et al.~\cite{drake2025hashsig}; the hash-based rows combine the measured size and verification time of their implementation~\cite{hashsig_impl} (lifetime $2^{32}$, on M1) with the reveal structure of the Dilithium2 certificate ($173$ distinct reveals), as coin selection is scheme-independent. Compact certificates beat shipping all signatures and keys by $18$--$20\times$ at $N=4096$. Falcon-512 gives the smallest certificate, at the price of floating-point signing that is hard to implement in constant time; the hash-based signatures give smaller certificates than ML-DSA but are \emph{synchronized}: a key signs at most once per epoch. Compact certificates lose for very small sets (below about $2^6$ signers) and at high thresholds (\cref{sec:thresh-eval}). On L1 the verifier contract dominates every per-reveal cost: Falcon verification is reported at $1.5$--$3.9\times10^6$ gas~\cite{zknox_falcon}, versus $1.3$--$8.4\times10^6$ for an ML-DSA-44 dispute response (\cref{tab:gas}), which affects only the dispute path.
+
+\begin{table}[t]
+\centering
+\caption{Signature-scheme baselines ($N=4096$, log-normal, QROM, $3{,}524$ signers; M3). $^\ast$Composed from components measured on M1 (see text).}
+\label{tab:base}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Scheme & pk / sig (B) & sign / verify (ms) & Cert (MB) & Cert verify (ms) & All sigs + keys (MB)\\
+\midrule
+ML-DSA-44 & 1312 / 2420 & 0.26 / 0.094 & 0.69 & 18.6 & 13.2\\
+ML-DSA-65 & 1952 / 3309 & 1.12 / 0.152 & 0.93 & 29.4 & 18.6\\
+ML-DSA-87 & 2592 / 4627 & 0.85 / 0.250 & 1.27 & 48.1 & 25.5\\
+Dilithium2 (r3) & 1312 / 2420 & 0.41 / 0.076 & 0.69 & 16.2 & 13.2\\
+Dilithium3 (r3) & 1952 / 3293 & 0.74 / 0.129 & 0.89 & 25.5 & 18.5\\
+Dilithium5 (r3) & 2592 / 4595 & 0.71 / 0.216 & 1.30 & 41.2 & 25.4\\
+Falcon-512 & 897 / 666 & 0.23 / 0.039 & 0.31 & 9.4 & 5.5\\
+XMSS-TS, hashing-opt.~\cite{drake2025hashsig} & 52 / 3116 & 0.77 / 0.22 & 0.59$^\ast$ & 40$^\ast$ & 11.2\\
+XMSS-TS, size-opt.~\cite{drake2025hashsig} & 52 / 2092 & 1.55 / 0.38 & 0.42$^\ast$ & 69$^\ast$ & 7.6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Thresholds and Abstention}\label{sec:thresh-eval}
+A higher $\Wp$ raises the stake needed to certify a fraudulent checkpoint, but \cref{alg:cert} needs a signed weight of at least $(1+\delta)\Wp$, which abstention can prevent. \Cref{tab:thresh} reports measured ML-DSA-44 certificates for $\Wp\in\{W/3,W/2,2W/3\}$ and signed fractions from $95\%$ (normal participation) to $45\%$, with the posting cost of an open-all request. \Cref{tab:certshare} simulates $2\times10^4$ epochs per scenario at $N=4096$, in which each honest validator is offline independently with probability $q_{\mathsf{off}}$ and a corrupt coalition of stake $c$ abstains, and reports the share of epochs whose signed weight makes them eligible for certification. The required signed fractions are $36.7\%$, $55\%$ and $73.3\%$.
+
+\begin{table}[t]
+\centering
+\caption{Proven threshold versus signed fraction ($N=4096$, ML-DSA-44, log-normal, M3). Cells: $\kr$; certificate size (MB); open-all posting gas, estimated as $\kr\times1.55\times10^5$ from the two measured postings of \cref{tab:gas} rather than measured per cell. ``--'': not certifiable ($\Ws<1.1\Wp$).}
+\label{tab:thresh}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+$\Wp$ & $95\%$ signed & $85\%$ & $75\%$ & $66.7\%$ & $56.7\%$ & $45\%$\\
+\midrule
+$W/3$ & 173; 0.61; $2.7\times10^7$ & 193; 0.69; $3.0\times10^7$ & 223; 0.73; $3.5\times10^7$ & 260; 0.81; $4.0\times10^7$ & 339; 0.96; $5.2\times10^7$ & 600; 1.43; $9.3\times10^7$\\
+$W/2$ & 281; 0.95; $4.4\times10^7$ & 340; 1.08; $5.3\times10^7$ & 445; 1.28; $6.9\times10^7$ & 627; 1.66; $9.7\times10^7$ & 1428; 2.53; $2.2\times10^8$ & --\\
+$2W/3$ & 509; 1.46; $7.9\times10^7$ & 740; 1.95; $1.1\times10^8$ & 1528; 3.04; $2.4\times10^8$ & -- & -- & --\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Share of epochs that are eligible for certification (signed weight at least $(1+\delta)\Wp$; certificates were not built in this simulation), and mean $\kr$ when eligible, for random offline honest validators ($q_{\mathsf{off}}$) and an abstaining corrupt coalition of stake $c$ ($N=4096$, $2\times10^4$ simulated epochs each).}
+\label{tab:certshare}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$c$ & $q_{\mathsf{off}}$ & mean signed & $\Wp=W/3$ & $\Wp=W/2$ & $\Wp=2W/3$\\
+\midrule
+0 & 0 & $1.00$ & $100\%$; 165 & $100\%$; 260 & $100\%$; 445\\
+0 & 0.1 & $0.90$ & $100\%$; 182 & $100\%$; 307 & $100\%$; 603\\
+0 & 0.2 & $0.80$ & $100\%$; 206 & $100\%$; 384 & $99.995\%$; 1000\\
+0 & 0.3 & $0.70$ & $100\%$; 244 & $100\%$; 542 & $3.1\%$; 1748\\
+$1/3$ & 0 & $0.67$ & $100\%$; 261 & $100\%$; 639 & $0\%$\\
+$1/3$ & 0.1 & $0.60$ & $100\%$; 311 & $99.995\%$; 1027 & $0\%$\\
+$1/3$ & 0.2 & $0.53$ & $100\%$; 385 & $9.0\%$; 1732 & $0\%$\\
+$1/3$ & 0.3 & $0.47$ & $100\%$; 542 & $0\%$ & $0\%$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+
+
+With $\Wp=W/3$, every simulated scenario stays eligible, at up to $3.3\times$ the reveals of full participation. A two-thirds threshold needs $2.7\times$ the reveals of $W/3$ at full participation and is never eligible once a corrupt third abstains; a half threshold survives an abstaining third with up to $10\%$ of honest stake offline. The threshold $\theta$ enters only $\Wp$ and $\kr$, so deployments can choose it; the prototype contract and all other experiments use $W/3$, because finality already assumes $f<1/3$ (\cref{prop:bft}); the other thresholds were evaluated only here.
+
+\subsection{Grinding and Networked Certification}
+\para{Grinding.} The attack of \cref{thm:attack} relies on each fresh root independently covering all coins with probability $\beta^{\kr}\ge(w(C)/\Ws)^{\kr}$, where $w(C)$ is the validly covered weight. With a SHA3-256 coin function of the same form, an adversary covering $w(C)/\Ws\in\{1/2,1/3\}$ re-randomizes its root until all $\kr$ coins are covered. Over $120$--$300$ runs per point, the mean number of trials matches $(\Ws/w(C))^{\kr}$ within two standard errors for $\kr=2$--$12$ and $\kr=2$--$8$, respectively (e.g., $4{,}252$ trials at $\kr=12$ against $4{,}096$ predicted). \Cref{fig:kr}(b) applies the attack to classically parameterized certificates: it caps their security at about $81$ bits for $q=2^{64}$ and $65$ bits for $q=2^{80}$, against the intended $128$, whereas under the QROM rule \cref{thm:qrom} guarantees $\lambda$ bits for the grinding term.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figs/fig_theory.pdf}
+\caption{(a)~Reveals required by the classical and QROM rules. (b)~Security of \emph{classically} parameterized certificates under the attack of \cref{thm:attack} ($\Ws/\Wp=2.55$, $N=2^{16}$); dotted: level $\lambda$ guaranteed by \cref{thm:qrom} under the QROM rule. (c)~Target-slot capture under QPoS-S, with a fixed seed and with seeds steered across epochs (dotted: bound $\pi_{\mathsf{cap}}$ of \cref{prop:late} for $B=0$; diamonds: the simulated adversary of \cref{sec:eval-leader}, which maximizes $c$ rather than capture), and under the runner-up rule (lines: theory; other markers: $4\times10^{5}$ simulated trials each).}
+\label{fig:kr}
+\end{figure}
+
+\para{Networked certification.} An aggregator collects real FIPS~204 ML-DSA-44 signatures over TCP from validators in two worker processes, builds the certificate and sends it to $8$ light clients, under emulated WAN conditions (setup in \cref{S:sec:s-eval}). Over five rounds, the median time from header broadcast until all light clients have verified is $321$, $288$, $408$ and $647$\,ms for $N=128$, $512$, $1024$ and $2048$, and no round exceeded $716$\,ms. Beyond the round trip to the farthest needed region, collection time grows with sequential signature verification at the aggregator ($0.13$\,ms per signature), which parallelizes trivially.
+
+\subsection{Leader Election: Model-Level Simulations}\label{sec:eval-leader}
+We evaluated the score of \cref{eq:score} with SHA3-256 over a per-validator value (a hash of its index), the slot and a fixed seed, for $200$ validators with log-normal stake and $40{,}000$ slots. Win frequencies match stake fractions ($\chi^2=190.8$, $199$ degrees of freedom, $p=0.65$). Sampling the race of \cref{lem:race}, an adversary with $\alpha=0.2$ split into $m\in\{1,2,5,10,50\}$ identities over $2\times10^5$ slots keeps a share between $0.198$ and $0.203$ (standard error $0.0009$), as \cref{lem:race} predicts. The remaining experiments sample the race of \cref{lem:race} directly, checking our derivations rather than an implementation. \Cref{fig:kr}(c) compares target-slot capture. Under the runner-up rule, the simulation (adversary sees both candidate seeds) matches case~(a) of \cref{cor:qrl}, $0.347$ vs.\ $0.348$ at $\alpha=0.3$, and $4$ identities raise it to $0.357$, so Sybil invariance fails. With a fixed QPoS-S seed the probability equals $\alpha$ within sampling error; with seeds steered across epochs it stays below $\pi_{\mathsf{cap}}$ (\cref{prop:late}), within sampling error at $\alpha=0.05$, where the bound is nearly tight. Choosing among $2^c$ epoch seeds ($k=2000$, $c\le12$, although \cref{prop:late} makes $c\ge4$ rare) gains $0.004$--$0.038$ in epoch share, below the bound $\sqrt{c\ln 2/(2k)}$ of \cref{thm:schedule} ($0.013$--$0.046$). A further experiment (\texttt{reveal\_order\_sim.py}) checks \cref{prop:late} and \cref{thm:schedule}, with $300$ honest validators of log-normal stake in its first two parts. More adversarial identities raise $\Pr[c\ge x]$ towards, but not above, $\alpha^x$: at $\alpha=0.3$, $100$ identities give $0.299$, $0.088$, $0.026$ and $0.0077$ for $x=1,\dots,4$ ($10^5$ orders each), against $0.3$, $0.09$, $0.027$ and $0.0081$; a single identity never has $c\ge2$. Over $10^5$ consecutive epochs in which the adversary ($20$ identities) always picks the candidate maximizing the next $c$, $\mathbb E[2^c]$ is $1.14$, $1.42$ and $2.19$ for $\alpha=0.1$, $0.2$ and $0.3$ (bound $\mu$: $1.14$, $1.5$ and $4$), and $c$ never reached $L_t=25$; its capture rate, $0.112$, $0.255$ and $0.442$, is an example, not a worst case (bound $\pi_{\mathsf{cap}}$: $0.112$, $0.265$ and $0.622$). The third part ($30$ adversarial and $70$ equal-stake honest identities, $2\times10^5$ slots) finds slots not guaranteed with frequency $0.300$ and $0.511$ at $\alpha=0.3$ for $B=0$ and $B=1$, against $p_B=0.300$ and $0.514$.
+
+\input{sec/eval_gas}
+\input{sec/eval_sidechain}

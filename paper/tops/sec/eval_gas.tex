@@ -1,0 +1,44 @@
+\subsection{Cost on Ethereum: Measured Contracts}\label{sec:gas}
+We implemented the vault and dispute protocol of \cref{sec:design,sec:opf} in Solidity (\texttt{PQVault.sol}, about $330$ lines) on the ZKNOX ML-DSA verifiers~\cite{zknox_dilithium}, with a $35$-line adapter per verifier that accepts an expanded key as calldata, and measured transaction-level gas (EIP-7623~\cite{eip7623}) with Foundry for the NIST-conformant and the packed ZKNOX verifier (\cref{tab:gas}). The test vectors are a real certificate over $N=2^{16}$ positions with $872$ FIPS~204 signatures, which both verifiers accept, and a second certificate in which the corrupt third abstains and $85\%$ of the honest stake signs ($580$ signatures, $\Ws/\Wp=1.697$, $\kr=341$; the earlier version rounded the ratio to $1.70$, which gives $340$). Gas was measured with Foundry~\cite{foundry} (forge~1.5.1, solc~0.8.30, Osaka EVM rules); the packed verifier of the ZKNOX experimental branch uses an external Keccak-f[1600] helper contract. For lazy keys, a $35$-line adapter per verifier exposes the verifier's internal verification on an expanded key given as calldata, with the same parsing and checks as the key-contract path. Of the $N=2^{16}$ positions, $1{,}024$ carry positive weight and the rest weight zero, which $\mathsf{Local}$ never accepts. The signatures come from the ZKNOX reference signer in deterministic mode, for reproducible vectors; the main vectors have $130$ distinct reveals, and the abstention vectors $153$. The $31$ tests per verifier ($27$ at $\kr=193$ and $4$ at $\kr=341$) confirm the state machine.
+They cover rejection on a failing record, reverts on malformed third-party input, the fixed verification gas, the open-all bond and its refunds, chained and stale proposals, ten-checkpoint pipelines at $\kr=193$ and $\kr=341$, and the latest-eligibility case; the online supplement (\cref{S:sec:s-eval}) lists them.
+
+\begin{table}[t]
+\centering
+\caption{Measured L1 gas of \texttt{PQVault} (Foundry; transaction totals under EIP-7623; $\kr=193$, $130$ distinct reveals, $d=16$, unless stated). All operations fit in one transaction except direct verification, which exceeds the $2^{24}$-gas cap~\cite{eip7825} (parentheses: minimum number of transactions), and open-all postings, split for the $128$\,KB mempool limit.}
+\label{tab:gas}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Operation & NIST verifier & Packed verifier\\
+\midrule
+Deposit & $3.5\times10^{4}$ & $3.5\times10^{4}$\\
+Propose checkpoint (computes $M_e$, checks $\kr$) & $3.3\times10^{5}$ & $3.3\times10^{5}$\\
+Propose chained checkpoint ($\mathsf{proposeAfter}$) & $3.2\times10^{5}$ & $3.1\times10^{5}$\\
+Finalize checkpoint & $9.0\times10^{4}$ & $8.9\times10^{4}$\\
+Withdraw (depth-20 proof) & $1.0\times10^{5}$ & $1.0\times10^{5}$\\
+Ten chained checkpoints, per checkpoint (propose + finalize) & $3.6\times10^{5}$ & $3.5\times10^{5}$\\
+\quad same, open-all on every checkpoint, $\kr=193$ / $\kr=341$ & $3.0$ / $5.3\times10^{7}$ & $3.0$ / $5.3\times10^{7}$\\
+\midrule
+Coin challenge & $5.3\times10^{4}$ & $5.4\times10^{4}$\\
+Respond, lazy key ($22.4$\,KB key as calldata, one ML-DSA verification) & $8.4\times10^{6}$ & $1.6\times10^{6}$\\
+Respond, key contract (one ML-DSA verification) & $8.2\times10^{6}$ & $1.3\times10^{6}$\\
+Register a key contract (key-contract mode only, once per key) & $6.8\times10^{6}$ & $6.8\times10^{6}$\\
+Open-all request (with bond $b_O$) & $3.1\times10^{4}$ & $3.1\times10^{4}$\\
+Post all $193$ records ($7$ txs, $0.80$\,MB) & $3.0\times10^{7}$ & $3.0\times10^{7}$\\
+Post all $341$ records, abstention case ($11$ txs, $1.43$\,MB) & $5.3\times10^{7}$ & $5.3\times10^{7}$\\
+\midrule
+Direct verification, all $193$ coins & $1.1\times10^{9}$ (${\ge}\,65$) & $1.8\times10^{8}$ (${\ge}\,11$)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Gas accounting.} \Cref{tab:gas} reports transaction-level gas under EIP-7623~\cite{eip7623}, measured inside Foundry tests, where storage written earlier in a test is warm; the online supplement (\cref{S:sec:s-eval}) gives the formula and the serialization of postings.
+
+\para{Optimistic path.} Accepting a checkpoint costs $3.3\times10^5$ gas to propose and $9.0\times10^4$ to finalize, $4.2\times10^5$ in total; in the ten-checkpoint pipeline it is $3.6\times10^5$ (NIST), as storage stays warm within one Foundry test. Direct verification costs about $2{,}600\times$ (NIST) and $430\times$ (packed) the optimistic path, and its $0.81$\,MB of calldata exceeds the common $128$\,KB mempool limit; extrapolated to the $192$ distinct reveals at $N=2^{16}$, it would cost $1.6\times10^{9}$ and $2.6\times10^{8}$ gas. Even the draft EIP-8051 precompile~\cite{eip8051} would leave direct verification bound by calldata.
+
+\para{Disputes and key registration.} Answering a coin challenge costs one ML-DSA verification, paid by the party in the wrong. With a key contract, each attestor must first deploy its $22.4$\,KB expanded key, at $6.8\times10^6$ gas; for $n$ active validators this is $6.8n\times10^6$ gas at setup and again at every key rotation, $7.0\times10^9$ gas for the $1{,}024$ active validators of our vectors and $4.5\times10^{11}$ gas (with $1.5$\,GB of contract code) if all $65{,}536$ positions were active. Lazy keys remove this cost: key expansion and hashing happen off chain, the vault stores only $\Ratt$ and checks, per dispute, that the supplied key hashes to $\eta_i$, and neither registration nor rotation needs a separate L1 transaction, because a new key only changes $\Ratt^{e+1}$. The price is $0.2$--$0.3\times10^6$ more gas per dispute response, for the key's calldata.
+
+\para{384-bit commitments on L1.} A component benchmark (\texttt{H384Bench.t.sol}) runs each width-dependent part of a dispute response with Keccak-256 and with $\Hash_{384}$ (\cref{sec:rule}) on the same data. A 384-bit response costs about $7.4\times10^4$ more gas ($8.5\times10^6$ NIST, $1.7\times10^6$ packed), a withdrawal about $2.1\times10^4$ more, and three more storage slots add about $6.6\times10^4$ gas per proposal; postings grow by about $32\%$, and the lifetime target needs $\kr=208$ instead of $193$. We have not implemented a full 384-bit vault, so the resulting overheads are estimates derived from measured components, not measured system overheads: about $15\%$ on the optimistic path, less than $5\%$ per coin-challenge response, and about $40\%$ per open-all posting. The online supplement (\cref{S:sec:s-eval}) gives the component costs.
+
+\para{Open-all and multiple checkpoints.} Posting all records costs the relayer $3.0\times10^7$ gas at $\kr=193$ and $5.3\times10^7$ at $\kr=341$, about $1.55\times10^5$ gas per record, set almost entirely by the calldata floor. Over ten chained checkpoints proposed once per day, the relayer paid $3.6\times10^6$ gas in total without disputes ($3.5\times10^6$ with the packed verifier), and $3.0\times10^8$ at $\kr=193$ and $5.3\times10^8$ at $\kr=341$ with an open-all request on every checkpoint; claim transactions are not included. Every posting completed within the open-all deadline, so each checkpoint finalized exactly $168$ hours after its proposal and the last one $384$ hours after the first proposal, and all ten open-all bonds were credited to the relayer. A user whose withdrawal is in checkpoint $e$ can withdraw once it finalizes, so in this pipeline every user waits $T_{\mathsf{ch}}$ after the proposal of its checkpoint, plus the time until that proposal (\cref{sec:e2e-eval}). Only one open-all request is allowed per proposal, and $\Delta_{\mathsf{post}}$ runs from the completed posting: a request just before the challenge deadline and a posting at its $1$-day deadline move the challenge deadline from $7$ to $10$ days, and a coin challenge just before that, answered at its deadline, makes the proposal eligible for finalization after $11$ days, as the latest-eligibility test confirms. These are eligibility times; actual payment also needs the parent's finalization and the inclusion of $\mathsf{finalize}$ and $\mathsf{withdraw}$.

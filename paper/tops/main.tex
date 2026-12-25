@@ -1,0 +1,83 @@
+\documentclass[acmsmall,screen,nonacm]{acmart}
+\settopmatter{printacmref=false}
+\setcopyright{none}
+\acmJournal{TOPS}
+
+\usepackage{mathtools}
+\usepackage{enumitem}
+\usepackage{multirow,array,makecell}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes,fit,calc,backgrounds}
+\usepackage[capitalize,nameinlink]{cleveref}
+
+\input{macros}
+\usepackage{xr}
+\externaldocument[S:]{supp/supplement}
+
+\begin{document}
+
+\title{PQ-Vault: Provably Quantum-Safe Asset Custody for Unmodified Ethereum}
+
+\author{Hassan Khodaiemehr}
+\email{hassan.khodaiemehr@ubc.ca}
+\affiliation{%
+  \institution{University of British Columbia (Okanagan Campus)}
+  \city{Kelowna}
+  \state{BC}
+  \country{Canada}}
+\author{Khadijeh Bagheri}
+\email{khadijeh.bagheri@ubc.ca}
+\affiliation{%
+  \institution{University of British Columbia (Okanagan Campus)}
+  \city{Kelowna}
+  \state{BC}
+  \country{Canada}}
+\author{Chen Feng}
+\email{chen.feng@ubc.ca}
+\affiliation{%
+  \institution{University of British Columbia (Okanagan Campus)}
+  \city{Kelowna}
+  \state{BC}
+  \country{Canada}}
+
+\renewcommand{\shortauthors}{Khodaiemehr et al.}
+
+\input{sec/abstract}
+
+\begin{CCSXML}
+<ccs2012>
+<concept><concept_id>10002978.10002979.10002983</concept_id><concept_desc>Security and privacy~Cryptanalysis and other attacks</concept_desc><concept_significance>300</concept_significance></concept>
+<concept><concept_id>10002978.10002979.10002981</concept_id><concept_desc>Security and privacy~Public key (asymmetric) techniques</concept_desc><concept_significance>500</concept_significance></concept>
+<concept><concept_id>10002978.10003006.10003013</concept_id><concept_desc>Security and privacy~Distributed systems security</concept_desc><concept_significance>500</concept_significance></concept>
+</ccs2012>
+\end{CCSXML}
+\ccsdesc[500]{Security and privacy~Public key (asymmetric) techniques}
+\ccsdesc[500]{Security and privacy~Distributed systems security}
+\ccsdesc[300]{Security and privacy~Cryptanalysis and other attacks}
+
+\keywords{Post-quantum cryptography, blockchain, Ethereum, asset custody, sidechain, proof of stake, BFT consensus, compact certificates, quantum random oracle model, ML-DSA, optimistic verification}
+
+\maketitle
+
+\input{sec/intro}
+\input{sec/related}
+\input{sec/prelim}
+\input{sec/model}
+\input{sec/design}
+\input{sec/cert}
+\input{sec/consensus}
+\input{sec/opf}
+\input{sec/eval}
+\input{sec/discussion}
+
+\begin{acks}
+We thank Saeid Yazdinejad for his simulation work on the design of~\cite{myeprint}.
+\end{acks}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+
+\end{document}

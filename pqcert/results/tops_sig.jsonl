@@ -1,0 +1,7 @@
+{"scheme":"Dilithium2-r3","pk":1312,"sig":2420,"sign_ms":0.4124,"verify_ms":0.0755}
+{"scheme":"Dilithium3-r3","pk":1952,"sig":3293,"sign_ms":0.7374,"verify_ms":0.1293}
+{"scheme":"Dilithium5-r3","pk":2592,"sig":4595,"sign_ms":0.7062,"verify_ms":0.2157}
+{"scheme":"Falcon-512","pk":897,"sig":666,"sign_ms":0.2296,"verify_ms":0.0394}
+{"scheme":"ML-DSA-44 (FIPS 204)","pk":1312,"sig":2420,"sign_ms":0.2585,"verify_ms":0.0941}
+{"scheme":"ML-DSA-65 (FIPS 204)","pk":1952,"sig":3309,"sign_ms":1.1183,"verify_ms":0.1518}
+{"scheme":"ML-DSA-87 (FIPS 204)","pk":2592,"sig":4627,"sign_ms":0.8495,"verify_ms":0.2501}
